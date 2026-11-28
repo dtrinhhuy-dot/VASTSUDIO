@@ -926,7 +926,7 @@ body.store-body {
 
 .btn-card-quickview,
 .btn-card-addcart {
-    flex: 1;
+    width: 100%;
     padding: 10px 12px;
     border-radius: var(--radius-sm);
     font-size: 0.8rem;
@@ -941,6 +941,8 @@ body.store-body {
 }
 
 .btn-card-quickview {
+    width: 44px;
+    min-width: 44px;
     background: rgba(255, 255, 255, 0.95);
     color: #09090b;
 }
@@ -950,6 +952,7 @@ body.store-body {
 }
 
 .btn-card-addcart {
+    flex: 1;
     background: #09090b;
     color: #ffffff;
 }

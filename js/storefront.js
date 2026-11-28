@@ -290,10 +290,12 @@
                         </button>
 
                         <div class="card-action-bar">
-                            <button class="btn-card-quickview" onclick="Storefront.openQuickView('${product.id}')">
-                                ${window.ICONS?.eye || ''} Xem nhanh
+                            <button class="btn-card-quickview" onclick="Storefront.openQuickView('${product.id}')"
+                                    title="Xem nhanh" aria-label="Xem nhanh ${product.name}">
+                                ${window.ICONS?.eye || ''}
                             </button>
-                            <button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')">
+                            <button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')"
+                                    title="Thêm vào giỏ hàng" aria-label="Thêm ${product.name} vào giỏ hàng">
                                 ${window.ICONS?.shoppingBag || ''} Thêm giỏ
                             </button>
                         </div>
