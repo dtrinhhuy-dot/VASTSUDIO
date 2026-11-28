@@ -1,6 +1,6 @@
 # VAST STUDIO — THƯƠNG HIỆU THỜI TRANG STREETWEAR & HỆ THỐNG QUẢN TRỊ (CHUẨN KIẾN TRÚC MVC)
 
-Hệ thống website thương mại điện tử **VAST STUDIO** gồm storefront và trang quản trị PHP theo MVC. Một front controller trong `MVC/` điều phối các URL, còn giao diện nằm trong `MVC/views`; giỏ hàng dùng LocalStorage, đơn đặt hàng được lưu vào MySQL để admin xử lý.
+Hệ thống website thương mại điện tử **VAST STUDIO** gồm storefront và trang quản trị PHP theo MVC. Một front controller trong `MVC/` điều phối các URL, còn giao diện nằm trong `MVC/views`; storefront dùng JavaScript và LocalStorage.
 
 Hệ thống bao gồm đầy đủ **Giao diện Khách hàng (Storefront: Trang chủ, Danh sách sản phẩm, Chi tiết sản phẩm, Tra cứu đơn hàng, Giới thiệu, Liên hệ Showroom, Giỏ hàng, Yêu thích)** và **Giao diện Quản trị (Admin Portal)**.
 
@@ -28,13 +28,11 @@ d:\vaststudio\
 ├── MVC\
 │   ├── controllers\
 │   │   ├── FrontController.php # [C] Điều phối các trang
-│   │   ├── CheckoutController.php # [C] API tạo đơn và tra cứu trạng thái
 │   │   ├── AdminPageController.php # [C] Chuẩn bị trang quản trị
 │   │   └── AdminController.php # [C] Xử lý thao tác quản trị
 │   ├── router.php              # Router cho PHP built-in server
 │   ├── models\
-│   │   ├── AdminStoreModel.php # [M] Truy vấn dữ liệu quản trị MySQL
-│   │   └── StoreOrderModel.php # [M] Lưu đơn hàng, giữ tồn kho, trạng thái thanh toán
+│   │   └── AdminStoreModel.php # [M] Truy vấn dữ liệu quản trị MySQL
 │   └── views\
 │       ├── admin.php           # [V] Giao diện quản trị PHP
 │       ├── admin-login.php     # [V] Giao diện đăng nhập quản trị
@@ -80,14 +78,12 @@ d:\vaststudio\
 
 1. **Quản trị viên thao tác trên `admin.php`**:
    - Sản phẩm, đơn hàng, bộ sưu tập, khách hàng, voucher và cài đặt được đọc/ghi vào MySQL.
-   - Admin kiểm tra giao dịch và bấm **Xác nhận đã nhận tiền** để cập nhật trạng thái thanh toán; màn hình checkout chỉ chuyển sang hoàn tất sau xác nhận này.
    - Mỗi thao tác gửi biểu mẫu lên PHP và tải lại trang; trang quản trị không nạp JavaScript.
 2. **Storefront**:
    - Đơn hàng được tạo kèm mã `VAST-XXXX` (VD: `VAST-9826`).
-   - Máy chủ giữ hàng khi nhận đơn; số lượt bán chỉ tăng sau khi admin xác nhận thanh toán.
-   - Khách tra cứu tại `order-tracking.php`; trạng thái thanh toán được làm mới từ máy chủ bằng mã đơn và số điện thoại.
-   - Khi khách đặt hàng, máy chủ kiểm tra giá và tồn kho trong MySQL rồi lưu đơn cùng các sản phẩm. Thanh toán QR vẫn cần admin đối soát thủ công; không có tích hợp ngân hàng tự động.
-   - Thông tin tài khoản QR đang được cấu hình sẵn trong giao diện; cần xác minh đúng tài khoản trước khi nhận thanh toán thực tế.
+   - Tồn kho sản phẩm tự động giảm, số lượt bán tự động tăng.
+   - Khách hàng có thể sao chép mã đơn và vào ngay `order-tracking.php` để theo dõi tiến độ giao hàng!
+   - Storefront hiện dùng LocalStorage riêng; đồng bộ dữ liệu giữa storefront và MySQL chưa được triển khai.
 3. **Mã giảm giá (Coupons)**:
    - Các mã ưu đãi: `VASTWELCOME` (giảm 100k), `FREESHIP` (freeship 300k), `SUMMER50K` (-50k), `VIPMEMBER` (giảm 15%) áp dụng tức thì tại giỏ hàng.
 

@@ -197,7 +197,7 @@ require_once __DIR__ . '/../../../includes/config.php';
                             <input type="radio" name="paymentMethod" value="QR">
                             <div>
                                 <strong style="font-size: 0.88rem; display: block;">Chuyển khoản QR</strong>
-                                <span style="font-size: 0.75rem; color: var(--text-muted);">Admin đối soát giao dịch</span>
+                                <span style="font-size: 0.75rem; color: var(--text-muted);">Vietcombank tự động</span>
                             </div>
                         </label>
                     </div>
@@ -311,9 +311,22 @@ require_once __DIR__ . '/../../../includes/config.php';
     </div>
 
     <!-- Scripts: Models, Icons, Storefront -->
-    <script src="js/icons.js?v=<?= filemtime(__DIR__ . '/../../../js/icons.js') ?>"></script>
-    <script src="js/models/StoreModel.js?v=<?= filemtime(__DIR__ . '/../../../js/models/StoreModel.js') ?>"></script>
-    <script src="js/storefront.js?v=<?= filemtime(__DIR__ . '/../../../js/storefront.js') ?>"></script>
+    <?php
+    $liveCatalogJson = null;
+    try {
+        require_once __DIR__ . '/../../models/OrderService.php';
+        $liveCatalogJson = (new OrderService(getDatabaseConnection()))->getStorefrontCatalog();
+    } catch (Throwable $e) {
+        $liveCatalogJson = null;
+    }
+    ?>
+    <script>
+        window.__VAST_SESSION_USER__ = <?= json_encode($_SESSION['customer_user_profile'] ?? null, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        window.__VAST_LIVE_CATALOG__ = <?= json_encode($liveCatalogJson, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    </script>
+    <script src="js/icons.js"></script>
+    <script src="js/models/StoreModel.js"></script>
+    <script src="js/storefront.js"></script>
     <?= $extraScripts ?? '' ?>
     <script>
         // Inline SVG Icon replacement
