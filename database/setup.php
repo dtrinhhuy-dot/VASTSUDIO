@@ -53,7 +53,7 @@ try {
                 ) ENGINE=InnoDB'
             );
             require_once __DIR__ . '/../MVC/models/OrderSchemaMigrator.php';
-            OrderSchemaMigrator::ensureSchema($pdo);
+            OrderSchemaMigrator::migrate($pdo);
             fwrite(STDOUT, "Connected to {$database}; existing tables and records were preserved and order workflow tables verified.\n");
             exit(0);
         }
@@ -65,7 +65,7 @@ try {
     }
     $pdo->exec($schema);
     require_once __DIR__ . '/../MVC/models/OrderSchemaMigrator.php';
-    OrderSchemaMigrator::ensureSchema($pdo);
+    OrderSchemaMigrator::migrate($pdo);
 
     echo "Database {$database} and tables created/updated successfully.\n";
 } catch (PDOException $exception) {
