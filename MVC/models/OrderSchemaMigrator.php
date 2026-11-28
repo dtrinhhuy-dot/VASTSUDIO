@@ -8,46 +8,6 @@ class OrderSchemaMigrator
         $legacyOrders = (bool)$db->query("SHOW COLUMNS FROM orders LIKE 'order_code'")->fetch();
         $legacyProducts = (bool)$db->query("SHOW COLUMNS FROM products LIKE 'stock_quantity'")->fetch();
 
-        $orderIdType = $legacyOrders ? 'BIGINT UNSIGNED NOT NULL' : 'VARCHAR(30) NOT NULL';
-
-        self::addColumnIfMissing($db, 'users', 'full_name', 'VARCHAR(100) NULL', $log);
-        self::addColumnIfMissing($db, 'users', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1', $log);
-        self::addColumnIfMissing($db, 'users', 'phone', 'VARCHAR(30) NULL', $log);
-        $db->exec(
-            "UPDATE users
-             SET full_name = COALESCE(NULLIF(full_name, ''), NULLIF(name, ''), email)
-             WHERE full_name IS NULL OR full_name = ''"
-        );
-
-        $db->exec(
-            "CREATE TABLE IF NOT EXISTS order_status_history (
-                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-                order_id {$orderIdType},
-                status VARCHAR(50) NOT NULL,
-                admin_id BIGINT UNSIGNED DEFAULT NULL,
-                note TEXT,
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (id),
-                KEY idx_status_history_order (order_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
-        $log[] = 'Ensured order_status_history table';
-
-        $db->exec(
-            "CREATE TABLE IF NOT EXISTS email_logs (
-                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-                order_id {$orderIdType},
-                recipient VARCHAR(191) NOT NULL,
-                template_code VARCHAR(100) NOT NULL,
-                status VARCHAR(30) NOT NULL DEFAULT 'pending',
-                error_message TEXT,
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (id),
-                KEY idx_email_logs_order (order_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
-        $log[] = 'Ensured email_logs table';
-
         // 1. Extend products with gallery_json & product_variants table
         self::addColumnIfMissing($db, 'products', 'gallery_json', 'MEDIUMTEXT NULL', $log);
 
@@ -71,18 +31,10 @@ class OrderSchemaMigrator
 
         // 2. Extend orders with workflow timestamps, snapshot & cancel metadata
         if ($legacyOrders) {
-            self::addColumnIfMissing($db, 'orders', 'user_id', 'BIGINT UNSIGNED NULL AFTER id', $log);
             self::addColumnIfMissing($db, 'orders', 'customer_name', 'VARCHAR(150) NULL AFTER user_id', $log);
             self::addColumnIfMissing($db, 'orders', 'customer_phone', 'VARCHAR(30) NULL AFTER customer_name', $log);
             self::addColumnIfMissing($db, 'orders', 'customer_email', 'VARCHAR(191) NULL AFTER customer_phone', $log);
             self::addColumnIfMissing($db, 'orders', 'subtotal', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER shipping_address', $log);
-            self::addColumnIfMissing($db, 'orders', 'total_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00', $log);
-            self::addColumnIfMissing($db, 'orders', 'discount_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00', $log);
-            $db->exec(
-                "UPDATE orders
-                 SET total_amount = COALESCE(NULLIF(total_amount, 0), NULLIF(total, 0), 0),
-                     discount_amount = COALESCE(NULLIF(discount_amount, 0), NULLIF(discount, 0), 0)"
-            );
             self::addColumnIfMissing($db, 'orders', 'shipping_fee', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER subtotal', $log);
             self::addColumnIfMissing($db, 'orders', 'discount_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER shipping_fee', $log);
             self::addColumnIfMissing($db, 'orders', 'coupon_code', 'VARCHAR(100) NULL AFTER discount_amount', $log);
@@ -101,18 +53,6 @@ class OrderSchemaMigrator
             $log[] = 'Backfilled legacy orders snapshot columns';
         } else {
             self::addColumnIfMissing($db, 'orders', 'shipping_method', 'VARCHAR(120) NULL', $log);
-            self::addColumnIfMissing($db, 'orders', 'current_status', "VARCHAR(50) NOT NULL DEFAULT 'pending'", $log);
-            self::addColumnIfMissing($db, 'orders', 'order_code', 'VARCHAR(30) NULL', $log);
-            $db->exec(
-                "UPDATE orders
-                 SET current_status = COALESCE(NULLIF(current_status, ''), NULLIF(order_status, ''), 'pending')
-                 WHERE current_status = 'pending' OR current_status IS NULL"
-            );
-            $db->exec(
-                "UPDATE orders
-                 SET order_code = COALESCE(NULLIF(order_code, ''), id)
-                 WHERE order_code IS NULL OR order_code = ''"
-            );
         }
 
         self::addColumnIfMissing($db, 'orders', 'stock_deducted', 'TINYINT(1) NOT NULL DEFAULT 0', $log);
