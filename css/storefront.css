@@ -3398,6 +3398,13 @@ body.store-body {
     grid-column: 1 / -1;
 }
 
+.form-group-2col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    grid-column: 1 / -1;
+}
+
 .checkout-label {
     display: block;
     font-size: 0.82rem;
@@ -4058,6 +4065,10 @@ body.store-body {
     }
 
     .form-group-3col {
+        grid-template-columns: 1fr;
+    }
+
+    .form-group-2col {
         grid-template-columns: 1fr;
     }
 

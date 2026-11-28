@@ -1335,39 +1335,18 @@
                                            value="${savedCustomer.email || ''}">
                                 </div>
 
-                                <div class="form-group-3col">
+                                <div class="form-group-2col">
                                     <div>
                                         <label class="checkout-label">Tỉnh / Thành phố <span class="required">*</span></label>
                                         <select id="checkout-city" class="checkout-select" required onchange="Storefront.handleCityChange(this.value)">
                                             <option value="">-- Chọn Tỉnh/TP --</option>
-                                            <option value="Hà Nội" ${savedCustomer.city === 'Hà Nội' ? 'selected' : ''}>Hà Nội</option>
-                                            <option value="TP. Hồ Chí Minh" ${savedCustomer.city === 'TP. Hồ Chí Minh' ? 'selected' : ''}>TP. Hồ Chí Minh</option>
-                                            <option value="Đà Nẵng" ${savedCustomer.city === 'Đà Nẵng' ? 'selected' : ''}>Đà Nẵng</option>
-                                            <option value="Hải Phòng" ${savedCustomer.city === 'Hải Phòng' ? 'selected' : ''}>Hải Phòng</option>
-                                            <option value="Cần Thơ" ${savedCustomer.city === 'Cần Thơ' ? 'selected' : ''}>Cần Thơ</option>
-                                            <option value="Bình Dương" ${savedCustomer.city === 'Bình Dương' ? 'selected' : ''}>Bình Dương</option>
-                                            <option value="Đồng Nai" ${savedCustomer.city === 'Đồng Nai' ? 'selected' : ''}>Đồng Nai</option>
-                                            <option value="Quảng Ninh" ${savedCustomer.city === 'Quảng Ninh' ? 'selected' : ''}>Quảng Ninh</option>
-                                            <option value="Bắc Ninh" ${savedCustomer.city === 'Bắc Ninh' ? 'selected' : ''}>Bắc Ninh</option>
-                                            <option value="Khánh Hòa" ${savedCustomer.city === 'Khánh Hòa' ? 'selected' : ''}>Khánh Hòa</option>
-                                            <option value="Lâm Đồng" ${savedCustomer.city === 'Lâm Đồng' ? 'selected' : ''}>Lâm Đồng</option>
-                                            <option value="Thừa Thiên Huế" ${savedCustomer.city === 'Thừa Thiên Huế' ? 'selected' : ''}>Thừa Thiên Huế</option>
-                                            <option value="Nghệ An" ${savedCustomer.city === 'Nghệ An' ? 'selected' : ''}>Nghệ An</option>
-                                            <option value="Thanh Hóa" ${savedCustomer.city === 'Thanh Hóa' ? 'selected' : ''}>Thanh Hóa</option>
-                                            <option value="Khác">Tỉnh thành khác</option>
                                         </select>
                                     </div>
                                     <div>
-                                        <label class="checkout-label">Quận / Huyện <span class="required">*</span></label>
-                                        <input type="text" id="checkout-district" class="checkout-input" 
-                                               placeholder="Quận / Huyện" 
-                                               value="${savedCustomer.district || ''}" required>
-                                    </div>
-                                    <div>
                                         <label class="checkout-label">Phường / Xã <span class="required">*</span></label>
-                                        <input type="text" id="checkout-ward" class="checkout-input" 
-                                               placeholder="Phường / Xã" 
-                                               value="${savedCustomer.ward || ''}" required>
+                                        <select id="checkout-ward" class="checkout-select" required disabled>
+                                            <option value="">-- Chọn Tỉnh/TP trước --</option>
+                                        </select>
                                     </div>
                                 </div>
 
@@ -1566,6 +1545,7 @@
             `;
 
             this.updateCheckoutSummary();
+            this.loadCheckoutProvinces(savedCustomer);
 
             // Refresh icons
             if (window.ICONS) {
@@ -1810,8 +1790,91 @@
             this.updateCheckoutSummary();
         },
 
-        handleCityChange(city) {
-            // Optional hook for city specific adjustments
+        normalizeAddressName(name) {
+            return (name || '')
+                .replace(/^(Thành phố|Tỉnh|TP\.?|Thị xã)\s+/iu, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+        },
+
+        async loadCheckoutProvinces(savedCustomer) {
+            const citySelect = document.getElementById('checkout-city');
+            if (!citySelect) return;
+
+            try {
+                const response = await fetch('https://provinces.open-api.vn/api/v2/p/');
+                if (!response.ok) throw new Error('Không thể tải danh sách tỉnh/thành');
+                const provinces = await response.json();
+
+                provinces.forEach(province => {
+                    const option = document.createElement('option');
+                    option.value = String(province.code);
+                    option.textContent = province.name;
+                    citySelect.appendChild(option);
+                });
+
+                const savedCity = savedCustomer?.city || '';
+                const savedNormalizedCity = this.normalizeAddressName(savedCity);
+                const savedProvince = provinces.find(province =>
+                    province.name === savedCity ||
+                    this.normalizeAddressName(province.name) === savedNormalizedCity
+                );
+
+                if (savedProvince) {
+                    citySelect.value = String(savedProvince.code);
+                    await this.handleCityChange(savedProvince.code, savedCustomer?.ward || '');
+                }
+            } catch (error) {
+                const wardSelect = document.getElementById('checkout-ward');
+                const provincePlaceholder = citySelect.options[0];
+                if (provincePlaceholder) provincePlaceholder.textContent = '-- Không thể tải Tỉnh/TP --';
+                if (wardSelect) {
+                    wardSelect.innerHTML = '<option value="">-- Không thể tải Phường/Xã --</option>';
+                }
+            }
+        },
+
+        async handleCityChange(provinceCode, savedWard = '') {
+            const wardSelect = document.getElementById('checkout-ward');
+            if (!wardSelect) return;
+
+            wardSelect.disabled = true;
+            wardSelect.innerHTML = '<option value="">-- Đang tải Phường/Xã --</option>';
+
+            if (!provinceCode) {
+                wardSelect.innerHTML = '<option value="">-- Chọn Tỉnh/TP trước --</option>';
+                return;
+            }
+
+            try {
+                const response = await fetch(`https://provinces.open-api.vn/api/v2/p/${provinceCode}?depth=2`);
+                if (!response.ok) throw new Error('Không thể tải danh sách phường/xã');
+                const province = await response.json();
+                const wards = province.wards || [];
+
+                wardSelect.innerHTML = '<option value="">-- Chọn Phường/Xã --</option>';
+                wards.forEach(ward => {
+                    const option = document.createElement('option');
+                    option.value = ward.name;
+                    option.textContent = ward.name;
+                    wardSelect.appendChild(option);
+                });
+
+                if (savedWard) {
+                    const savedNormalizedWard = this.normalizeAddressName(savedWard);
+                    const matchedWard = wards.find(ward =>
+                        ward.name === savedWard ||
+                        this.normalizeAddressName(ward.name) === savedNormalizedWard
+                    );
+                    if (matchedWard) wardSelect.value = matchedWard.name;
+                }
+
+                wardSelect.disabled = false;
+            } catch (error) {
+                wardSelect.innerHTML = '<option value="">-- Không thể tải Phường/Xã --</option>';
+                wardSelect.disabled = true;
+            }
         },
 
         async submitCheckoutPage(e) {
@@ -1821,14 +1884,15 @@
             const name = document.getElementById('checkout-fullname')?.value.trim();
             const phone = document.getElementById('checkout-phone')?.value.trim();
             const email = document.getElementById('checkout-email')?.value.trim();
-            const city = document.getElementById('checkout-city')?.value.trim();
-            const district = document.getElementById('checkout-district')?.value.trim();
-            const ward = document.getElementById('checkout-ward')?.value.trim();
+            const citySelect = document.getElementById('checkout-city');
+            const wardSelect = document.getElementById('checkout-ward');
+            const city = citySelect?.selectedOptions?.[0]?.textContent?.trim() || '';
+            const ward = wardSelect?.value?.trim() || '';
             const addressDetail = document.getElementById('checkout-address-detail')?.value.trim();
             const note = document.getElementById('checkout-notes')?.value.trim();
             const saveInfo = document.getElementById('checkout-save-info')?.checked;
 
-            if (!name || !phone || !city || !district || !ward || !addressDetail) {
+            if (!name || !phone || !citySelect?.value || !ward || !addressDetail) {
                 this.showToast('Vui lòng điền đầy đủ các thông tin bắt buộc (*)!', 'error');
                 return;
             }
@@ -1865,7 +1929,6 @@
                         phone: cleanPhone,
                         email,
                         city,
-                        district,
                         ward,
                         addressDetail,
                         note,
@@ -1905,7 +1968,7 @@
             // Save customer info if requested
             if (saveInfo) {
                 localStorage.setItem('vast_customer_info', JSON.stringify({
-                    name, phone: cleanPhone, email, city, district, ward, addressDetail, note
+                    name, phone: cleanPhone, email, city, ward, addressDetail, note
                 }));
             }
 

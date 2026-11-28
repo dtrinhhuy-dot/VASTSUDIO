@@ -31,7 +31,6 @@ class StoreOrderModel
         }
 
         $city = $this->requiredString($input, 'city', 100);
-        $district = $this->requiredString($input, 'district', 100);
         $ward = $this->requiredString($input, 'ward', 100);
         $addressDetail = $this->requiredString($input, 'addressDetail', 500);
         $noteInput = $input['note'] ?? '';
@@ -201,7 +200,7 @@ class StoreOrderModel
             $paymentMethod = $paymentChoice === 'QR'
                 ? 'Chuyển khoản VietQR (Vietcombank)'
                 : 'COD (Thanh toán khi nhận hàng)';
-            $address = $addressDetail . ', Phường/Xã ' . $ward . ', Quận/Huyện ' . $district . ', ' . $city;
+            $address = $addressDetail . ', ' . $ward . ', ' . $city;
 
             if ($this->legacySchema) {
                 $guestUserId = $this->createGuestUser($name, $phone, $email);
