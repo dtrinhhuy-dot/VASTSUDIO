@@ -448,14 +448,15 @@ class AdminStoreModel
 
     public function getDashboardStats(): array
     {
+        $revenueSql = $this->confirmedRevenueSqlParts();
         if ($this->legacySchema) {
             return [
                 'revenue' => (float)$this->db->query(
-                    "SELECT COALESCE(SUM(GREATEST(0, total_amount - COALESCE(refunded_amount, 0))), 0)
-                     FROM orders
-                     WHERE current_status = 'completed'
-                       AND YEAR(COALESCE(customer_confirmed_at, created_at)) = YEAR(CURRENT_DATE())
-                       AND MONTH(COALESCE(customer_confirmed_at, created_at)) = MONTH(CURRENT_DATE())"
+                    "SELECT COALESCE(SUM({$revenueSql['amount']}), 0)
+                     FROM orders o
+                     WHERE {$revenueSql['payment_status']} IN ('paid', 'refunded')
+                       AND YEAR({$revenueSql['date']}) = YEAR(CURRENT_DATE())
+                       AND MONTH({$revenueSql['date']}) = MONTH(CURRENT_DATE())"
                 )->fetchColumn(),
                 'orders' => (int)$this->db->query('SELECT COUNT(*) FROM orders')->fetchColumn(),
                 'pending' => (int)$this->db->query(
@@ -484,10 +485,11 @@ class AdminStoreModel
 
         $stats = [
             'revenue' => (float)$this->db->query(
-                "SELECT COALESCE(SUM(GREATEST(0, total - COALESCE(refunded_amount, 0))), 0) FROM orders
-                 WHERE order_status = 'completed'
-                   AND YEAR(COALESCE(customer_confirmed_at, created_at)) = YEAR(CURRENT_DATE())
-                   AND MONTH(COALESCE(customer_confirmed_at, created_at)) = MONTH(CURRENT_DATE())"
+                "SELECT COALESCE(SUM({$revenueSql['amount']}), 0)
+                 FROM orders o
+                 WHERE {$revenueSql['payment_status']} IN ('paid', 'refunded')
+                   AND YEAR({$revenueSql['date']}) = YEAR(CURRENT_DATE())
+                   AND MONTH({$revenueSql['date']}) = MONTH(CURRENT_DATE())"
             )->fetchColumn(),
             'orders' => (int)$this->db->query('SELECT COUNT(*) FROM orders')->fetchColumn(),
             'pending' => (int)$this->db->query("SELECT COUNT(*) FROM orders WHERE order_status IN ('pending', 'confirmed', 'processing', 'cancel_requested')")->fetchColumn(),
@@ -505,15 +507,18 @@ class AdminStoreModel
     {
         $days = $days === 30 ? 30 : 7;
         $start = (new DateTimeImmutable('today'))->modify('-' . ($days - 1) . ' days');
-        $statusColumn = $this->legacySchema ? 'current_status' : 'order_status';
-        $totalColumn = $this->legacySchema ? 'total_amount' : 'total';
+        $revenueSql = $this->confirmedRevenueSqlParts();
         $statement = $this->db->prepare(
-            "SELECT DATE(COALESCE(customer_confirmed_at, created_at)) AS sale_date,
-                    SUM(GREATEST(0, {$totalColumn} - COALESCE(refunded_amount, 0))) AS revenue
-             FROM orders
-             WHERE COALESCE(customer_confirmed_at, created_at) >= :start
-               AND {$statusColumn} = 'completed'
-             GROUP BY DATE(COALESCE(customer_confirmed_at, created_at))
+            "SELECT DATE(revenue_date) AS sale_date,
+                    SUM(revenue_amount) AS revenue
+             FROM (
+                 SELECT {$revenueSql['date']} AS revenue_date,
+                        {$revenueSql['amount']} AS revenue_amount
+                 FROM orders o
+                 WHERE {$revenueSql['payment_status']} IN ('paid', 'refunded')
+             ) confirmed_revenue
+             WHERE revenue_date >= :start
+             GROUP BY DATE(revenue_date)
              ORDER BY sale_date"
         );
         $statement->execute(['start' => $start->format('Y-m-d 00:00:00')]);
@@ -532,6 +537,34 @@ class AdminStoreModel
             ];
         }
         return $history;
+    }
+
+    private function confirmedRevenueSqlParts(): array
+    {
+        $totalColumn = $this->legacySchema ? 'o.total_amount' : 'o.total';
+        $paymentStatus = "(SELECT p.status
+                          FROM payments p
+                          WHERE p.order_id = o.id
+                          ORDER BY p.id DESC
+                          LIMIT 1)";
+        $paymentId = '(SELECT p.id
+                       FROM payments p
+                       WHERE p.order_id = o.id
+                       ORDER BY p.id DESC
+                       LIMIT 1)';
+
+        return [
+            'amount' => "GREATEST(0, {$totalColumn} - COALESCE(o.refunded_amount, 0))",
+            'payment_status' => $paymentStatus,
+            'date' => "COALESCE(
+                (SELECT MAX(h.created_at)
+                 FROM payment_status_history h
+                 WHERE h.payment_id = {$paymentId}
+                   AND h.status = 'paid'),
+                o.customer_confirmed_at,
+                o.created_at
+            )",
+        ];
     }
 
     public function getRecentOrders(): array

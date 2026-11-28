@@ -87,6 +87,18 @@ $todayLabel = ($weekdays[(int)date('N')] ?? '') . ', ' . date('d/m/Y');
 
 $maxRevenue = max(array_column($revenueHistory, 'value') ?: [0]);
 $rangeRevenueTotal = array_sum(array_column($revenueHistory, 'value') ?: [0]);
+$csvStream = fopen('php://temp', 'r+');
+if ($csvStream === false) {
+    throw new RuntimeException('Không thể tạo dữ liệu tải doanh thu.');
+}
+fputcsv($csvStream, ['Ngày', 'Doanh thu (VND)']);
+foreach ($revenueHistory as $point) {
+    fputcsv($csvStream, [$point['label'], (float)$point['value']]);
+}
+rewind($csvStream);
+$revenueCsv = "\xEF\xBB\xBF" . stream_get_contents($csvStream);
+fclose($csvStream);
+$revenueCsvUrl = 'data:text/csv;charset=utf-8;base64,' . base64_encode($revenueCsv);
 
 $statusMeta = OrderWorkflow::orderStatuses();
 $statusLabels = array_map(static fn (array $meta): string => $meta['label'], $statusMeta);
@@ -491,7 +503,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                             </div>
                             <div class="stat-value"><?= $money($stats['revenue']) ?></div>
                             <div class="stat-footer">
-                                <span class="admin-muted">Chỉ tính đơn Khách đã xác nhận Hoàn tất</span>
+                                <span class="admin-muted">Tính giao dịch đã xác nhận thanh toán, trừ khoản hoàn tiền</span>
                             </div>
                         </div>
 
@@ -545,11 +557,12 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                             <div class="card-header">
                                 <div>
                                     <h2 class="card-title">Doanh thu gần đây</h2>
-                                    <p class="card-subtitle">Chỉ ghi nhận từ đơn đã Hoàn tất (trừ tiền hoàn) trong <?= $e($revenueRange) ?> ngày gần nhất</p>
+                                    <p class="card-subtitle">Giao dịch đã xác nhận thanh toán (trừ tiền hoàn) trong <?= $e($revenueRange) ?> ngày gần nhất</p>
                                 </div>
                                 <div class="chart-controls">
                                     <a class="chart-btn <?= $revenueRange === 7 ? 'active' : '' ?>" style="text-decoration:none" href="admin.php?tab=dashboard&amp;range=7" <?= $revenueRange === 7 ? 'aria-current="page"' : '' ?>>7 ngày</a>
                                     <a class="chart-btn <?= $revenueRange === 30 ? 'active' : '' ?>" style="text-decoration:none" href="admin.php?tab=dashboard&amp;range=30" <?= $revenueRange === 30 ? 'aria-current="page"' : '' ?>>30 ngày</a>
+                                    <a class="chart-btn" style="text-decoration:none" href="<?= $e($revenueCsvUrl) ?>" download="vaststudio-doanh-thu-<?= $e($revenueRange) ?>-ngay.csv">Tải CSV</a>
                                 </div>
                             </div>
                             <div class="card-body">
@@ -559,7 +572,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                 </div>
                                 <?php if ($maxRevenue <= 0): ?>
                                     <div class="admin-chart-empty">
-                                        Chưa có đơn hàng Hoàn tất trong <?= $e($revenueRange) ?> ngày qua.
+                                        Chưa có giao dịch được xác nhận thanh toán trong <?= $e($revenueRange) ?> ngày qua.
                                     </div>
                                 <?php endif; ?>
                                 <div class="admin-chart-wrap" role="img" aria-label="Biểu đồ doanh thu <?= $e($revenueRange) ?> ngày gần nhất">
