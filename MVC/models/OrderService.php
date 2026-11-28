@@ -207,6 +207,10 @@ class OrderService
 
     public function createOrderFromCheckout(array $input, ?int $sessionUserId = null): array
     {
+        if ($sessionUserId === null || $sessionUserId <= 0) {
+            throw new InvalidArgumentException('Vui lòng đăng nhập để đặt hàng.');
+        }
+
         $name = trim((string)($input['customerName'] ?? ''));
         $phone = preg_replace('/[^0-9]/', '', (string)($input['customerPhone'] ?? '')) ?? '';
         $email = strtolower(trim((string)($input['customerEmail'] ?? '')));

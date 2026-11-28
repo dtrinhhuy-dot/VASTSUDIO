@@ -52,6 +52,11 @@ class CheckoutController
             return;
         }
 
+        if ((int)($_SESSION['customer_user_id'] ?? 0) <= 0) {
+            $this->respond(401, ['message' => 'Vui lòng đăng nhập để đặt hàng.']);
+            return;
+        }
+
         $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
         if ($contentType !== 'application/json') {
             $this->respond(415, ['message' => 'Định dạng dữ liệu không được hỗ trợ.']);

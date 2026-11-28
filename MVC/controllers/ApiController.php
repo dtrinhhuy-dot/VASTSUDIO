@@ -60,6 +60,10 @@ class ApiController
                         $this->jsonError('Phương thức không hợp lệ.', 405);
                         return;
                     }
+                    if ((int)($_SESSION['customer_user_id'] ?? 0) <= 0) {
+                        $this->jsonError('Vui lòng đăng nhập để đặt hàng.', 401);
+                        return;
+                    }
                     $raw = file_get_contents('php://input');
                     $payload = json_decode($raw ?: '{}', true);
                     if (!is_array($payload)) {

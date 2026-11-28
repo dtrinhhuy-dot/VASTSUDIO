@@ -240,6 +240,21 @@
             }, 3200);
         },
 
+        isCustomerLoggedIn() {
+            return Boolean(window.StoreModel?.getCurrentUser());
+        },
+
+        customerLoginUrl() {
+            const currentPage = `${window.location.pathname.split('/').pop()}${window.location.search}`;
+            return `auth.php?tab=login&redirect=${encodeURIComponent(currentPage)}`;
+        },
+
+        requireCustomerLogin() {
+            if (this.isCustomerLoggedIn()) return true;
+            window.location.href = this.customerLoginUrl();
+            return false;
+        },
+
         // --- RENDER SINGLE PRODUCT CARD ---
         renderProductCard(product) {
             const isWish = window.StoreModel ? window.StoreModel.isInWishlist(product.id) : false;
@@ -285,9 +300,9 @@
                             <button class="btn-card-quickview" onclick="Storefront.openQuickView('${product.id}')">
                                 ${window.ICONS?.eye || ''} Xem nhanh
                             </button>
-                            <button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')">
-                                ${window.ICONS?.shoppingBag || ''} Thêm giỏ
-                            </button>
+                            ${this.isCustomerLoggedIn()
+                                ? `<button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')">${window.ICONS?.shoppingBag || ''} Thêm giỏ</button>`
+                                : `<a class="btn-card-addcart" href="${this.customerLoginUrl()}" style="text-decoration:none">Đăng nhập để mua</a>`}
                         </div>
                     </div>
 
@@ -763,6 +778,12 @@
             this.state.pdpQty = 1;
 
             this.renderPDPDetails(product);
+            if (!this.isCustomerLoggedIn()) {
+                const purchaseActions = document.getElementById('pdp-purchase-actions');
+                if (purchaseActions) {
+                    purchaseActions.innerHTML = `<a class="btn-pdp-buy-now" href="${this.customerLoginUrl()}" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none">Đăng nhập để đặt hàng</a>`;
+                }
+            }
             this.renderPDPReviews(product.id);
             this.renderPDPRelated(product);
         },
@@ -937,6 +958,7 @@
         },
 
         submitPDPAddToCart() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.pdpProduct;
             if (!product || !window.StoreModel) return;
             const maxStock = window.StoreModel.getVariantStock(product, this.state.pdpSelectedSize, this.state.pdpSelectedColor);
@@ -961,6 +983,7 @@
         },
 
         submitPDPBuyNow() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.pdpProduct;
             if (!product || !window.StoreModel) return;
             const maxStock = window.StoreModel.getVariantStock(product, this.state.pdpSelectedSize, this.state.pdpSelectedColor);
@@ -1304,6 +1327,19 @@
             const container = document.getElementById('checkout-main-content');
             if (!container) return;
             if (!window.StoreModel) return;
+
+            if (!this.isCustomerLoggedIn()) {
+                container.innerHTML = `
+                    <div class="empty-shop-state" style="margin-top:20px;">
+                        <div class="empty-shop-icon">${window.ICONS?.user || '👤'}</div>
+                        <h2 style="margin:0;font-family:var(--store-font-heading);">Đăng nhập để đặt hàng</h2>
+                        <p style="color:var(--text-muted);margin:0;">Bạn có thể xem sản phẩm khi chưa đăng nhập. Vui lòng đăng nhập hoặc tạo tài khoản để mua hàng.</p>
+                        <a class="btn-hero-primary" href="${this.customerLoginUrl()}" style="display:inline-flex;text-decoration:none;padding:12px 22px;">Đăng nhập / Đăng ký</a>
+                        <a href="products.php" class="btn-hero-outline" style="display:inline-flex;text-decoration:none;padding:12px 22px;">Tiếp tục xem sản phẩm</a>
+                    </div>
+                `;
+                return;
+            }
 
             // Default checkout state
             if (!this.state.checkoutShipping) this.state.checkoutShipping = 'standard';
@@ -2785,9 +2821,9 @@
                             <span style="font-family:var(--store-font-heading); font-size:0.95rem; font-weight:800;">${this.formatMoney(item.price)}</span>
                             
                             <div style="display:flex; gap:8px; margin-top:4px;">
-                                <button class="btn-card-addcart" style="padding:6px 12px; font-size:0.75rem;" onclick="Storefront.quickAddToCart('${item.id}'); Storefront.closeWishlist();">
-                                    Thêm giỏ
-                                </button>
+                                ${this.isCustomerLoggedIn()
+                                    ? `<button class="btn-card-addcart" style="padding:6px 12px; font-size:0.75rem;" onclick="Storefront.quickAddToCart('${item.id}'); Storefront.closeWishlist();">Thêm giỏ</button>`
+                                    : `<a class="btn-card-addcart" href="${this.customerLoginUrl()}" style="padding:6px 12px;font-size:0.75rem;text-decoration:none">Đăng nhập để mua</a>`}
                                 <button class="cart-item-delete" onclick="Storefront.toggleWishlist('${item.id}'); Storefront.renderWishlistDrawer();" title="Xóa khỏi yêu thích">
                                     Xóa
                                 </button>
@@ -2815,6 +2851,7 @@
         },
 
         quickAddToCart(productId) {
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel) return;
             const product = window.StoreModel.getProductById(productId);
             if (!product) return;
@@ -2992,6 +3029,7 @@
 
         // --- CHECKOUT MODAL LOGIC ---
         openCheckoutModal() {
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel || window.StoreModel.getCartCount() === 0) {
                 this.showToast('Giỏ hàng của bạn đang trống!', 'error');
                 return;
@@ -3011,6 +3049,7 @@
 
         submitOrderForm(e) {
             if (e) e.preventDefault();
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel) return;
 
             const name = document.getElementById('checkout-name')?.value.trim();
@@ -3212,17 +3251,23 @@
 
                     <div class="quickview-stock-hint" id="qv-stock-status">Đang kiểm tra tồn kho...</div>
 
-                    <div style="display:flex; gap:12px; align-items:center; margin-top:4px;">
-                        <div class="qty-control" style="height:44px;">
-                            <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(-1)">-</button>
-                            <span class="qty-value" id="qv-qty-display" style="width:40px; font-size:0.95rem;">1</span>
-                            <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(1)">+</button>
-                        </div>
+                    ${this.isCustomerLoggedIn() ? `
+                        <div style="display:flex; gap:12px; align-items:center; margin-top:4px;">
+                            <div class="qty-control" style="height:44px;">
+                                <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(-1)">-</button>
+                                <span class="qty-value" id="qv-qty-display" style="width:40px; font-size:0.95rem;">1</span>
+                                <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(1)">+</button>
+                            </div>
 
-                        <button type="button" id="qv-add-cart-btn" class="btn-hero-primary" onclick="Storefront.submitQuickViewAddToCart()" style="flex:1; justify-content:center; padding:12px 20px;">
-                            ${window.ICONS?.shoppingBag || ''} Thêm Vào Giỏ
-                        </button>
-                    </div>
+                            <button type="button" id="qv-add-cart-btn" class="btn-hero-primary" onclick="Storefront.submitQuickViewAddToCart()" style="flex:1; justify-content:center; padding:12px 20px;">
+                                ${window.ICONS?.shoppingBag || ''} Thêm Vào Giỏ
+                            </button>
+                        </div>
+                    ` : `
+                        <a class="btn-hero-primary" href="${this.customerLoginUrl()}" style="display:flex;justify-content:center;text-decoration:none;padding:12px 20px;margin-top:4px">
+                            Đăng nhập để đặt hàng
+                        </a>
+                    `}
 
                     <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px dashed var(--border-color); padding-top:10px; margin-top:4px;">
                         <a href="product-detail.php?id=${encodeURIComponent(product.id)}" style="color:var(--text-primary); font-size:0.85rem; font-weight:700; text-decoration:underline;">
@@ -3345,6 +3390,7 @@
         },
 
         submitQuickViewAddToCart() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.quickViewProduct;
             if (!product || !window.StoreModel) return;
             const maxStock = window.StoreModel.getVariantStock(product, this.state.selectedSize, this.state.selectedColor);
