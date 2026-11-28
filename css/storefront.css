@@ -3889,6 +3889,34 @@ body.store-body {
     font-size: 32px;
 }
 
+.success-icon-badge.is-pending {
+    background: rgba(245, 158, 11, 0.12);
+    border-color: var(--store-gold);
+    color: var(--store-gold);
+}
+
+.checkout-payment-status {
+    display: table;
+    margin: 0 auto 18px;
+    padding: 9px 14px;
+    border: 1px solid;
+    border-radius: var(--radius-md);
+    font-size: 0.78rem;
+    font-weight: 800;
+}
+
+.checkout-payment-status.is-pending {
+    background: rgba(245, 158, 11, 0.08);
+    border-color: rgba(245, 158, 11, 0.4);
+    color: var(--store-gold);
+}
+
+.checkout-payment-status.is-paid {
+    background: rgba(16, 185, 129, 0.08);
+    border-color: rgba(16, 185, 129, 0.4);
+    color: var(--store-emerald);
+}
+
 .success-order-id-box {
     display: inline-flex;
     align-items: center;

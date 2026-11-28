@@ -15,6 +15,7 @@
             coupons: [],
             settings: {},
             appliedCoupon: null,
+            checkoutSubmitting: false,
             filter: {
                 category: 'all',
                 collection: 'all',
@@ -47,17 +48,17 @@
 
             // Detect current page
             const path = window.location.pathname.toLowerCase();
-            if (path.endsWith('products.html') || path.endsWith('products.php') || path.endsWith('shop.html') || path.endsWith('shop.php')) {
+            if (path.endsWith('products.php') || path.endsWith('shop.php')) {
                 this.initShopPage();
-            } else if (path.endsWith('product-detail.html') || path.endsWith('product-detail.php')) {
+            } else if (path.endsWith('product-detail.php')) {
                 this.initProductDetailPage();
-            } else if (path.endsWith('order-tracking.php') || path.endsWith('order-tracking.php')) {
+            } else if (path.endsWith('order-tracking.php')) {
                 this.initOrderTrackingPage();
-            } else if (path.endsWith('checkout.php') || path.endsWith('checkout.php')) {
+            } else if (path.endsWith('checkout.php')) {
                 this.initCheckoutPage();
-            } else if (path.endsWith('auth.html') || path.endsWith('auth.php') || path.endsWith('login.html') || path.endsWith('login.php')) {
+            } else if (path.endsWith('auth.php') || path.endsWith('login.php')) {
                 this.initAuthPage();
-            } else if (path.endsWith('about.html') || path.endsWith('about.php') || path.endsWith('contact.html') || path.endsWith('contact.php')) {
+            } else if (path.endsWith('about.php') || path.endsWith('contact.php')) {
                 // Info pages: general bindings
             } else {
                 this.initHomePage();
@@ -1048,7 +1049,7 @@
             this.searchOrder(code);
         },
 
-        searchOrder(query) {
+        async searchOrder(query) {
             if (!window.StoreModel) return;
             const container = document.getElementById('tracking-result-container');
             if (!container) return;
@@ -1079,6 +1080,33 @@
 
             // Render order details
             this.renderTrackingDetails(order, container);
+            try {
+                const response = await fetch('api/orders/status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        order: order.id,
+                        phone: order.customerPhone || ''
+                    })
+                });
+                if (!response.ok) {
+                    throw new Error('Không thể xác minh trạng thái đơn hàng trên máy chủ.');
+                }
+                const result = await response.json();
+                if (!result.order || result.order.id !== order.id) {
+                    throw new Error('Máy chủ trả về trạng thái đơn hàng không hợp lệ.');
+                }
+                order.orderStatus = result.order.orderStatus;
+                const paymentStatusLabels = {
+                    pending: 'Chờ xác nhận thanh toán',
+                    paid: 'Đã nhận thanh toán',
+                    refunded: 'Đã hoàn tiền'
+                };
+                order.paymentStatus = paymentStatusLabels[result.order.paymentStatus] || result.order.paymentStatus;
+                this.renderTrackingDetails(order, container);
+            } catch (error) {
+                this.showToast(error instanceof Error ? error.message : 'Không thể cập nhật trạng thái đơn hàng.', 'error');
+            }
         },
 
         renderTrackingDetails(order, container) {
@@ -1242,7 +1270,9 @@
 
             // Default checkout state
             if (!this.state.checkoutShipping) this.state.checkoutShipping = 'standard';
-            if (!this.state.checkoutPayment) this.state.checkoutPayment = 'QR';
+            if (!this.state.checkoutPayment) {
+                this.state.checkoutPayment = localStorage.getItem('vast_checkout_payment') === 'COD' ? 'COD' : 'QR';
+            }
 
             const cart = window.StoreModel.getCart();
 
@@ -1400,7 +1430,7 @@
                                             <span class="method-badge-rec">Khuyên Dùng</span>
                                         </div>
                                         <p class="method-choice-desc">
-                                            Quét mã VietQR tự động qua app bất kỳ ngân hàng nào (Vietcombank, MB, Techcombank, ACB...). Hệ thống tự xác nhận đơn tức thì.
+                                            Quét mã chuyển khoản bằng ứng dụng ngân hàng. Admin sẽ đối soát giao dịch và cập nhật trạng thái thanh toán.
                                         </p>
                                         <div class="payment-details-panel">
                                             <strong>Thông tin thụ hưởng chính thức VAST STUDIO:</strong><br>
@@ -1427,35 +1457,6 @@
                                     </div>
                                 </label>
 
-                                <!-- MOMO -->
-                                <label class="method-choice-card ${this.state.checkoutPayment === 'MOMO' ? 'active' : ''}" 
-                                       onclick="Storefront.changeCheckoutPayment('MOMO')">
-                                    <input type="radio" name="checkoutPayment" value="MOMO" class="method-radio-input" 
-                                           ${this.state.checkoutPayment === 'MOMO' ? 'checked' : ''}>
-                                    <div class="method-choice-content">
-                                        <div class="method-choice-title">
-                                            <span>Ví điện tử MoMo</span>
-                                        </div>
-                                        <p class="method-choice-desc">
-                                            Quét mã MoMo QR hoặc thanh toán nhanh qua ứng dụng MoMo trên điện thoại.
-                                        </p>
-                                    </div>
-                                </label>
-
-                                <!-- CREDIT CARD -->
-                                <label class="method-choice-card ${this.state.checkoutPayment === 'CARD' ? 'active' : ''}" 
-                                       onclick="Storefront.changeCheckoutPayment('CARD')">
-                                    <input type="radio" name="checkoutPayment" value="CARD" class="method-radio-input" 
-                                           ${this.state.checkoutPayment === 'CARD' ? 'checked' : ''}>
-                                    <div class="method-choice-content">
-                                        <div class="method-choice-title">
-                                            <span>Thẻ Quốc tế (Visa / Master / JCB)</span>
-                                        </div>
-                                        <p class="method-choice-desc">
-                                            Cổng thanh toán thẻ quốc tế mã hóa chuẩn PCI-DSS 256-bit an toàn tuyệt đối.
-                                        </p>
-                                    </div>
-                                </label>
                             </div>
                         </div>
 
@@ -1520,8 +1521,8 @@
                                     <button type="button" class="coupon-pill-btn" onclick="Storefront.applySuggestedCoupon('VASTWELCOME')">
                                         VASTWELCOME (-100K)
                                     </button>
-                                    <button type="button" class="coupon-pill-btn" onclick="Storefront.applySuggestedCoupon('VAST50')">
-                                        VAST50 (-50K)
+                                    <button type="button" class="coupon-pill-btn" onclick="Storefront.applySuggestedCoupon('SUMMER50K')">
+                                        SUMMER50K (-50K)
                                     </button>
                                 </div>
                             </div>
@@ -1813,9 +1814,9 @@
             // Optional hook for city specific adjustments
         },
 
-        submitCheckoutPage(e) {
+        async submitCheckoutPage(e) {
             if (e) e.preventDefault();
-            if (!window.StoreModel) return;
+            if (!window.StoreModel || this.state.checkoutSubmitting) return;
 
             const name = document.getElementById('checkout-fullname')?.value.trim();
             const phone = document.getElementById('checkout-phone')?.value.trim();
@@ -1834,7 +1835,7 @@
 
             // Simple VN Phone validation (starts with 0, 10 digits)
             const cleanPhone = phone.replace(/[\s.-]/g, '');
-            if (!/^(0[3|5|7|8|9])[0-9]{8}$/.test(cleanPhone)) {
+            if (!/^0[35789][0-9]{8}$/.test(cleanPhone)) {
                 this.showToast('Số điện thoại không hợp lệ (cần 10 chữ số, ví dụ 0912345678)!', 'error');
                 document.getElementById('checkout-phone')?.focus();
                 return;
@@ -1847,46 +1848,59 @@
                 return;
             }
 
-            const subtotal = window.StoreModel.getCartSubtotal();
-            const freeShipThreshold = 500000;
-            const shippingFee = this.state.checkoutShipping === 'express' ? 50000 : ((subtotal >= freeShipThreshold || subtotal === 0) ? 0 : 30000);
+            const submitButton = document.getElementById('btn-submit-checkout');
+            this.state.checkoutSubmitting = true;
+            if (submitButton) {
+                submitButton.disabled = true;
+                submitButton.textContent = 'Đang tạo đơn hàng...';
+            }
 
-            let discount = 0;
-            let couponCode = null;
-            if (this.state.appliedCoupon) {
-                const val = window.StoreModel.validateCoupon(this.state.appliedCoupon.code, subtotal);
-                if (val.valid) {
-                    discount = val.discount;
-                    couponCode = this.state.appliedCoupon.code;
+            let serverOrder;
+            try {
+                const response = await fetch('api/orders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name,
+                        phone: cleanPhone,
+                        email,
+                        city,
+                        district,
+                        ward,
+                        addressDetail,
+                        note,
+                        paymentMethod: this.state.checkoutPayment,
+                        shippingMethod: this.state.checkoutShipping,
+                        couponCode: this.state.appliedCoupon?.code || '',
+                        items: cart.map(item => ({
+                            id: item.id,
+                            size: item.size,
+                            color: item.color,
+                            quantity: item.quantity
+                        }))
+                    })
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    throw new Error(result.message || 'Không thể tạo đơn hàng. Vui lòng thử lại.');
+                }
+                if (!result.order || !result.order.id) {
+                    throw new Error('Máy chủ trả về thông tin đơn hàng không hợp lệ.');
+                }
+                serverOrder = result.order;
+            } catch (error) {
+                this.showToast(error instanceof Error ? error.message : 'Lỗi kết nối khi tạo đơn hàng.', 'error');
+                return;
+            } finally {
+                this.state.checkoutSubmitting = false;
+                if (submitButton) {
+                    submitButton.disabled = false;
+                    submitButton.innerHTML = '<span>Xác Nhận Đặt Hàng</span><span data-icon="arrowRight"></span>';
                 }
             }
 
-            const total = Math.max(0, subtotal - discount + shippingFee);
-            const fullAddress = `${addressDetail}, Phường/Xã ${ward}, Quận/Huyện ${district}, ${city}`;
-
-            let paymentMethodName = 'COD (Thanh toán khi nhận hàng)';
-            if (this.state.checkoutPayment === 'QR') paymentMethodName = 'Chuyển khoản VietQR (Vietcombank)';
-            else if (this.state.checkoutPayment === 'MOMO') paymentMethodName = 'Ví điện tử MoMo';
-            else if (this.state.checkoutPayment === 'CARD') paymentMethodName = 'Thẻ tín dụng Quốc tế (Visa/Mastercard)';
-
-            const shippingMethodName = this.state.checkoutShipping === 'express' ? 'Giao Hỏa Tốc Express (2-4 giờ)' : 'Giao Tiêu Chuẩn (2-3 ngày)';
-
-            // Create order in StoreModel
-            const newOrder = window.StoreModel.createOrder({
-                customerName: name,
-                customerPhone: cleanPhone,
-                customerEmail: email,
-                shippingAddress: fullAddress,
-                shippingMethod: shippingMethodName,
-                note: note,
-                items: cart,
-                subtotal: subtotal,
-                shippingFee: shippingFee,
-                discount: discount,
-                couponCode: couponCode,
-                total: total,
-                paymentMethod: paymentMethodName
-            });
+            const newOrder = window.StoreModel.createOrder(serverOrder);
+            localStorage.removeItem('vast_checkout_payment');
 
             // Save customer info if requested
             if (saveInfo) {
@@ -1898,8 +1912,8 @@
             this.state.appliedCoupon = null;
 
             // Render Success Screen
-            this.renderCheckoutSuccess(newOrder, fullAddress);
-            this.showToast(`Đặt hàng thành công! Mã đơn: ${newOrder.id}`, 'success');
+            this.renderCheckoutSuccess(newOrder, serverOrder.shippingAddress);
+            this.showToast(`Đơn ${newOrder.id} đã được ghi nhận, đang chờ admin xác nhận thanh toán.`, 'info');
             window.scrollTo({ top: 0, behavior: 'smooth' });
         },
 
@@ -1911,6 +1925,7 @@
             const stepCheckout = document.getElementById('step-indicator-checkout');
             const stepDividerSuccess = document.getElementById('step-divider-success');
             const stepSuccess = document.getElementById('step-indicator-success');
+            const isPaid = ['paid', 'Đã nhận thanh toán', 'Đã thanh toán'].includes(order.paymentStatus);
 
             if (stepCheckout) {
                 stepCheckout.classList.remove('active');
@@ -1920,7 +1935,14 @@
             }
             if (stepDividerSuccess) stepDividerSuccess.classList.add('active');
             if (stepSuccess) {
-                stepSuccess.classList.add('active');
+                stepSuccess.classList.toggle('active', !isPaid);
+                stepSuccess.classList.toggle('done', isPaid);
+                const numEl = stepSuccess.querySelector('.checkout-step-num');
+                const labelEl = stepSuccess.querySelector('.checkout-step-label');
+                if (numEl && isPaid) numEl.innerHTML = window.ICONS?.check || '✓';
+                if (labelEl) labelEl.textContent = isPaid
+                    ? '3. Thanh toán thành công'
+                    : '3. Chờ admin xác nhận';
             }
 
             const isQR = (order.paymentMethod || '').includes('QR');
@@ -1929,14 +1951,21 @@
 
             container.innerHTML = `
                 <div class="order-success-screen">
-                    <div class="success-icon-badge">✓</div>
+                    <div class="success-icon-badge ${isPaid ? '' : 'is-pending'}" id="checkout-payment-icon">${isPaid ? '✓' : '…'}</div>
                     <span class="section-label" style="margin-bottom:4px;">Cảm ơn bạn đã mua hàng</span>
-                    <h1 style="font-family:var(--store-font-heading); font-size:2rem; font-weight:800; margin:4px 0 12px; text-transform:uppercase;">
-                        ĐẶT HÀNG THÀNH CÔNG!
+                    <h1 id="checkout-payment-heading" style="font-family:var(--store-font-heading); font-size:2rem; font-weight:800; margin:4px 0 12px; text-transform:uppercase;">
+                        ${isPaid ? 'THANH TOÁN THÀNH CÔNG!' : 'ĐƠN HÀNG ĐÃ TIẾP NHẬN'}
                     </h1>
-                    <p style="color:var(--text-secondary); margin:0 auto 16px; font-size:0.95rem; max-width:540px;">
-                        Đơn hàng của bạn đã được tiếp nhận vào hệ thống quản lý VAST STUDIO. Đội ngũ CSKH sẽ liên hệ xác nhận và tiến hành đóng gói ngay.
+                    <p id="checkout-payment-description" style="color:var(--text-secondary); margin:0 auto 16px; font-size:0.95rem; max-width:540px;">
+                        ${isPaid
+                            ? 'Admin đã xác nhận thanh toán cho đơn hàng này.'
+                            : isQR
+                                ? 'Đơn hàng đã được ghi nhận nhưng thanh toán chưa hoàn tất. Sau khi bạn chuyển khoản, admin sẽ kiểm tra và xác nhận.'
+                                : 'Đơn hàng đã được ghi nhận. Thanh toán sẽ được đánh dấu hoàn tất sau khi admin xác nhận đã nhận tiền.'}
                     </p>
+                    <div id="checkout-payment-status" class="checkout-payment-status ${isPaid ? 'is-paid' : 'is-pending'}" role="status" aria-live="polite">
+                        ${isPaid ? 'THANH TOÁN THÀNH CÔNG — ADMIN ĐÃ XÁC NHẬN' : 'CHỜ THANH TOÁN — ADMIN SẼ XÁC NHẬN KHI NHẬN ĐƯỢC TIỀN'}
+                    </div>
 
                     <div>
                         <div class="success-order-id-box">
@@ -1959,10 +1988,10 @@
                             </div>
                             <div>
                                 <h3 style="font-family:var(--store-font-heading); margin:0 0 8px; font-size:1.15rem; color:var(--text-primary);">
-                                    Hướng Dẫn Thanh Toán VietQR Tự Động
+                                    Thông Tin Chuyển Khoản VietQR
                                 </h3>
                                 <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 14px;">
-                                    Mở ứng dụng ngân hàng hoặc ví điện tử bất kỳ, chọn <strong>Quét mã QR</strong> để chuyển tiền với thông tin chính xác tuyệt đối.
+                                    Quét mã bằng ứng dụng ngân hàng và chuyển đúng số tiền, nội dung. Thanh toán chỉ được xác nhận sau khi admin đối soát giao dịch.
                                 </p>
                                 <div class="bank-info-grid">
                                     <div class="bank-info-row">
@@ -2019,7 +2048,7 @@
                             </tr>
                             <tr>
                                 <td>Hình thức thanh toán:</td>
-                                <td><strong>${order.paymentMethod}</strong> (${order.paymentStatus || 'Chờ xác nhận'})</td>
+                                <td><strong>${order.paymentMethod}</strong> (<span id="checkout-payment-summary">${order.paymentStatus || 'Chờ xác nhận'}</span>)</td>
                             </tr>
                             ${order.note ? `
                             <tr>
@@ -2076,6 +2105,82 @@
                     if (window.ICONS[iconName]) el.innerHTML = window.ICONS[iconName];
                 });
             }
+            if (!isPaid) this.monitorCheckoutPayment(order, container);
+        },
+
+        async monitorCheckoutPayment(order, container) {
+            const poll = async () => {
+                const statusElement = container.querySelector('#checkout-payment-status');
+                if (!statusElement || !container.isConnected) return;
+
+                try {
+                    const response = await fetch('api/orders/status', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            order: order.id,
+                            phone: order.customerPhone || ''
+                        })
+                    });
+                    const result = await response.json();
+                    if (response.status === 404) {
+                        statusElement.textContent = 'Không thể xác minh đơn hàng. Vui lòng tra cứu lại bằng mã đơn và số điện thoại.';
+                        return;
+                    }
+                    if (!response.ok || !result.order || result.order.id !== order.id) {
+                        throw new Error('Không thể cập nhật trạng thái thanh toán.');
+                    }
+
+                    if (result.order.paymentStatus === 'paid') {
+                        order.paymentStatus = 'Đã nhận thanh toán';
+                        this.markCheckoutPaymentConfirmed(container);
+                        return;
+                    }
+                    if (result.order.orderStatus === 'cancelled') {
+                        statusElement.textContent = 'Đơn hàng đã bị hủy.';
+                        return;
+                    }
+
+                    window.setTimeout(poll, 15000);
+                } catch {
+                    statusElement.textContent = 'Đang chờ admin xác nhận. Trạng thái sẽ tự động kiểm tra lại sau.';
+                    window.setTimeout(poll, 15000);
+                }
+            };
+
+            window.setTimeout(poll, 15000);
+        },
+
+        markCheckoutPaymentConfirmed(container) {
+            const statusElement = container.querySelector('#checkout-payment-status');
+            if (statusElement) {
+                statusElement.classList.remove('is-pending');
+                statusElement.classList.add('is-paid');
+                statusElement.textContent = 'THANH TOÁN THÀNH CÔNG — ADMIN ĐÃ XÁC NHẬN';
+            }
+
+            const icon = container.querySelector('#checkout-payment-icon');
+            if (icon) {
+                icon.classList.remove('is-pending');
+                icon.textContent = '✓';
+            }
+            const heading = container.querySelector('#checkout-payment-heading');
+            if (heading) heading.textContent = 'THANH TOÁN THÀNH CÔNG!';
+            const description = container.querySelector('#checkout-payment-description');
+            if (description) description.textContent = 'Admin đã xác nhận đã nhận tiền cho đơn hàng này.';
+            const summary = container.querySelector('#checkout-payment-summary');
+            if (summary) summary.textContent = 'Đã nhận thanh toán';
+
+            const stepSuccess = document.getElementById('step-indicator-success');
+            if (stepSuccess) {
+                stepSuccess.classList.remove('active');
+                stepSuccess.classList.add('done');
+                const numEl = stepSuccess.querySelector('.checkout-step-num');
+                const labelEl = stepSuccess.querySelector('.checkout-step-label');
+                if (numEl) numEl.innerHTML = window.ICONS?.check || '✓';
+                if (labelEl) labelEl.textContent = '3. Thanh toán thành công';
+            }
+            this.showToast('Admin đã xác nhận thanh toán cho đơn hàng.', 'success');
         },
 
         copyToClipboard(text, msg) {
@@ -2266,7 +2371,7 @@
                                     <div class="auth-input-group" style="margin-bottom:24px;">
                                         <label style="display:flex; align-items:flex-start; gap:8px; font-size:0.8rem; color:var(--text-secondary); cursor:pointer;">
                                             <input type="checkbox" id="reg-terms" style="margin-top:2px; accent-color:var(--store-gold); cursor:pointer;" required>
-                                            <span>Tôi đồng ý với <a href="about.html" target="_blank" style="color:var(--store-gold); font-weight:600;">Điều khoản thành viên</a> & <a href="about.html" target="_blank" style="color:var(--store-gold); font-weight:600;">Chính sách bảo mật</a> của VAST STUDIO.</span>
+                                            <span>Tôi đồng ý với <a href="about.php" target="_blank" style="color:var(--store-gold); font-weight:600;">Điều khoản thành viên</a> & <a href="about.php" target="_blank" style="color:var(--store-gold); font-weight:600;">Chính sách bảo mật</a> của VAST STUDIO.</span>
                                         </label>
                                     </div>
 
@@ -2897,112 +3002,10 @@
 
         submitOrderForm(e) {
             if (e) e.preventDefault();
-            if (!window.StoreModel) return;
-
-            const name = document.getElementById('checkout-name')?.value.trim();
-            const phone = document.getElementById('checkout-phone')?.value.trim();
-            const email = document.getElementById('checkout-email')?.value.trim();
-            const address = document.getElementById('checkout-address')?.value.trim();
-            const note = document.getElementById('checkout-note')?.value.trim();
             const paymentMethod = document.querySelector('input[name="paymentMethod"]:checked')?.value || 'COD';
-
-            if (!name || !phone || !address) {
-                this.showToast('Vui lòng điền đầy đủ Tên, Số điện thoại và Địa chỉ nhận hàng!', 'error');
-                return;
-            }
-
-            const cart = window.StoreModel.getCart();
-            const subtotal = window.StoreModel.getCartSubtotal();
-            const freeShipThreshold = 500000;
-            const shippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : 30000;
-
-            let discount = 0;
-            let couponCode = null;
-            if (this.state.appliedCoupon) {
-                const val = window.StoreModel.validateCoupon(this.state.appliedCoupon.code, subtotal);
-                if (val.valid) {
-                    discount = val.discount;
-                    couponCode = this.state.appliedCoupon.code;
-                }
-            }
-
-            const total = Math.max(0, subtotal - discount + shippingFee);
-
-            const newOrder = window.StoreModel.createOrder({
-                customerName: name,
-                customerPhone: phone,
-                customerEmail: email,
-                shippingAddress: address,
-                note: note,
-                items: cart,
-                subtotal: subtotal,
-                shippingFee: shippingFee,
-                discount: discount,
-                couponCode: couponCode,
-                total: total,
-                paymentMethod: paymentMethod === 'QR' ? 'Chuyển khoản QR (Vietcombank)' : 'COD (Thanh toán khi nhận hàng)'
-            });
-
-            const modalBody = document.getElementById('checkout-modal-content');
-            if (modalBody) {
-                modalBody.innerHTML = `
-                    <div class="order-success-box">
-                        <div class="success-icon-wrap">${window.ICONS?.checkCircle || '✓'}</div>
-                        <h2 style="font-family:var(--store-font-heading); margin:0;">ĐẶT HÀNG THÀNH CÔNG!</h2>
-                        <p style="color:var(--text-secondary); margin:0; font-size:0.95rem;">
-                            Cảm ơn bạn đã tin tưởng VAST STUDIO. Đơn hàng của bạn đã được tiếp nhận và chuyển đến bộ phận đóng gói.
-                        </p>
-                        
-                        <div style="background:var(--bg-subtle); border:1px dashed var(--border-color); border-radius:var(--radius-md); padding:16px 24px; width:100%; text-align:left; font-size:0.88rem; margin:10px 0;">
-                            <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
-                                <span style="color:var(--text-muted);">Mã đơn hàng:</span>
-                                <strong style="font-family:monospace; font-size:1.1rem; color:var(--text-primary);">${newOrder.id}</strong>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
-                                <span style="color:var(--text-muted);">Người nhận:</span>
-                                <strong>${newOrder.customerName} (${newOrder.customerPhone})</strong>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
-                                <span style="color:var(--text-muted);">Địa chỉ giao:</span>
-                                <span>${newOrder.shippingAddress}</span>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
-                                <span style="color:var(--text-muted);">Phương thức:</span>
-                                <span>${newOrder.paymentMethod}</span>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px dashed var(--border-color);">
-                                <span style="font-weight:700;">Tổng thanh toán:</span>
-                                <strong style="font-family:var(--store-font-heading); font-size:1.2rem; color:var(--store-gold);">
-                                    ${this.formatMoney(newOrder.total)}
-                                </strong>
-                            </div>
-                        </div>
-
-                        ${paymentMethod === 'QR' ? `
-                            <div style="background:rgba(217, 119, 6, 0.08); border:1px solid rgba(217, 119, 6, 0.2); border-radius:var(--radius-md); padding:14px; width:100%; font-size:0.82rem; text-align:left;">
-                                <strong>Thông tin chuyển khoản VAST STUDIO:</strong><br>
-                                Ngân hàng: Vietcombank Thăng Long - STK: <strong>9988 7766 5500</strong><br>
-                                Chủ TK: <strong>CONG TY TNHH VAST STUDIO VIETNAM</strong><br>
-                                Cú pháp chuyển khoản: <strong>${newOrder.id} - ${newOrder.customerPhone}</strong>
-                            </div>
-                        ` : ''}
-
-                        <div style="display:flex; gap:12px; margin-top:10px; flex-wrap:wrap;">
-                            <a href="order-tracking.php?order=${newOrder.id}" class="btn-hero-primary" style="padding:12px 20px; font-size:0.88rem; text-decoration:none;">
-                                Tra cứu đơn này →
-                            </a>
-                            <a href="products.php" class="btn-hero-outline" style="padding:12px 20px; font-size:0.88rem; text-decoration:none;">
-                                Tiếp tục mua sắm
-                            </a>
-                            <a href="admin.php" class="btn-hero-outline" style="padding:12px 16px; font-size:0.82rem; text-decoration:none;" target="_blank">
-                                Quản trị xem đơn
-                            </a>
-                        </div>
-                    </div>
-                `;
-            }
-
-            this.showToast(`Đặt hàng thành công! Mã đơn: ${newOrder.id}`, 'success');
+            localStorage.setItem('vast_checkout_payment', paymentMethod === 'QR' ? 'QR' : 'COD');
+            this.showToast('Vui lòng hoàn tất thông tin tại trang thanh toán để tạo đơn chờ admin xác nhận.', 'info');
+            window.location.href = 'checkout.php';
         },
 
         // ======================================================================

@@ -1,6 +1,6 @@
 <?php
 
-require_once __DIR__ . '/AdminStoreModel.php';
+require_once __DIR__ . '/../models/AdminStoreModel.php';
 
 class AdminController
 {
@@ -161,6 +161,14 @@ class AdminController
                     throw new InvalidArgumentException('Không tìm thấy đơn hàng cần cập nhật.');
                 }
                 $this->redirect('orders', 'Đã cập nhật trạng thái đơn hàng.');
+                break;
+
+            case 'payment_confirm':
+                $id = trim((string)($_POST['id'] ?? ''));
+                if ($id === '' || !$this->model->confirmOrderPayment($id)) {
+                    throw new InvalidArgumentException('Không thể xác nhận thanh toán cho đơn hàng này.');
+                }
+                $this->redirect('orders', 'Đã xác nhận nhận được thanh toán.');
                 break;
 
             case 'collection_save':

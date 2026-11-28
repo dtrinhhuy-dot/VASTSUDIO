@@ -2,7 +2,7 @@
 /**
  * VAST STUDIO - Common Footer & Modals Component
  */
-require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/../../../includes/config.php';
 ?>
     <!-- FOOTER -->
     <footer class="store-footer">
@@ -197,7 +197,7 @@ require_once __DIR__ . '/config.php';
                             <input type="radio" name="paymentMethod" value="QR">
                             <div>
                                 <strong style="font-size: 0.88rem; display: block;">Chuyển khoản QR</strong>
-                                <span style="font-size: 0.75rem; color: var(--text-muted);">Vietcombank tự động</span>
+                                <span style="font-size: 0.75rem; color: var(--text-muted);">Admin đối soát giao dịch</span>
                             </div>
                         </label>
                     </div>
@@ -311,9 +311,9 @@ require_once __DIR__ . '/config.php';
     </div>
 
     <!-- Scripts: Models, Icons, Storefront -->
-    <script src="js/icons.js"></script>
-    <script src="js/models/StoreModel.js"></script>
-    <script src="js/storefront.js"></script>
+    <script src="js/icons.js?v=<?= filemtime(__DIR__ . '/../../../js/icons.js') ?>"></script>
+    <script src="js/models/StoreModel.js?v=<?= filemtime(__DIR__ . '/../../../js/models/StoreModel.js') ?>"></script>
+    <script src="js/storefront.js?v=<?= filemtime(__DIR__ . '/../../../js/storefront.js') ?>"></script>
     <?= $extraScripts ?? '' ?>
     <script>
         // Inline SVG Icon replacement

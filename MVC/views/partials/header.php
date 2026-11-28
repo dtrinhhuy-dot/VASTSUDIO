@@ -8,7 +8,7 @@
  * - $extraHead: Optional extra HTML inside <head>
  */
 
-require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/../../../includes/config.php';
 
 $pageTitle = $pageTitle ?? 'VAST STUDIO — Modern Streetwear & Minimalist Fashion';
 $pageDesc = $pageDesc ?? 'VAST STUDIO — Thương hiệu thời trang streetwear tối giản cao cấp chuẩn form Á Đông.';
@@ -21,8 +21,8 @@ $activeNav = $activeNav ?? '';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($pageTitle) ?></title>
     <meta name="description" content="<?= htmlspecialchars($pageDesc) ?>">
-    <link rel="stylesheet" href="css/styles.css">
-    <link rel="stylesheet" href="css/storefront.css">
+    <link rel="stylesheet" href="css/styles.css?v=<?= filemtime(__DIR__ . '/../../../css/styles.css') ?>">
+    <link rel="stylesheet" href="css/storefront.css?v=<?= filemtime(__DIR__ . '/../../../css/storefront.css') ?>">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='68' font-size='60' font-family='sans-serif' font-weight='900' fill='%23fff' text-anchor='middle'>V</text></svg>">
     <?= $extraHead ?? '' ?>
 </head>

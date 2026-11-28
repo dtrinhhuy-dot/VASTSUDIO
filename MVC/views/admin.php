@@ -14,8 +14,8 @@ $statusLabels = [
     'cancelled' => 'Đã hủy',
 ];
 $paymentLabels = [
-    'pending' => 'Chưa thanh toán',
-    'paid' => 'Đã thanh toán',
+    'pending' => 'Chờ xác nhận thanh toán',
+    'paid' => 'Đã nhận thanh toán',
     'refunded' => 'Đã hoàn tiền',
     'Đã thanh toán' => 'Đã thanh toán',
     'Chưa thanh toán' => 'Chưa thanh toán',
@@ -373,7 +373,17 @@ $formAction = static function (string $action) use ($csrf): string {
                                     <td><?= $e($order['id']) ?><br><small><?= $e($order['created_at']) ?></small></td>
                                     <td><?= $e($order['customer_name']) ?><br><small><?= $e($order['customer_phone']) ?></small></td>
                                     <td><?= $money($order['total']) ?></td>
-                                    <td><?= $e($order['payment_method'] ?? '—') ?><br><small><?= $e($paymentLabels[$order['payment_status']] ?? $order['payment_status']) ?></small></td>
+                                    <td>
+                                        <?= $e($order['payment_method'] ?? '—') ?><br>
+                                        <small><?= $e($paymentLabels[$order['payment_status']] ?? $order['payment_status']) ?></small>
+                                        <?php if (in_array($order['payment_status'], ['pending', 'Chưa thanh toán'], true) && $order['order_status'] !== 'cancelled'): ?>
+                                            <form method="post" style="margin-top:8px">
+                                                <?= $formAction('payment_confirm') ?>
+                                                <input type="hidden" name="id" value="<?= $e($order['id']) ?>">
+                                                <button class="btn-primary" type="submit">Xác nhận đã nhận tiền</button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </td>
                                     <td><form method="post" class="admin-inline"><?= $formAction('order_status') ?><input type="hidden" name="id" value="<?= $e($order['id']) ?>"><select name="status"><?php foreach ($statusLabels as $key => $label): ?><option value="<?= $e($key) ?>" <?= $order['order_status'] === $key ? 'selected' : '' ?>><?= $e($label) ?></option><?php endforeach; ?></select><button class="btn-secondary" type="submit">Lưu</button></form></td>
                                     <td><a href="admin.php?tab=orders&amp;order=<?= rawurlencode($order['id']) ?>">Xem</a></td>
                                 </tr>

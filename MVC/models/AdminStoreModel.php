@@ -268,31 +268,193 @@ class AdminStoreModel
     public function updateOrderStatus(string $id, string $status): bool
     {
         if ($this->legacySchema) {
-            $statement = $this->db->prepare(
-                'UPDATE orders SET current_status = :status WHERE order_code = :id'
-            );
-            $statement->execute(['status' => $status, 'id' => $id]);
-            if ($statement->rowCount() > 0) {
+            $this->db->beginTransaction();
+            try {
+                $findOrder = $this->db->prepare(
+                    "SELECT o.id, o.current_status,
+                            COALESCE((SELECT p.status FROM payments p
+                                      WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), 'pending') AS payment_status
+                     FROM orders o WHERE o.order_code = :id FOR UPDATE"
+                );
+                $findOrder->execute(['id' => $id]);
+                $order = $findOrder->fetch();
+                if (!$order || ($order['current_status'] === 'cancelled' && $status !== 'cancelled')) {
+                    return false;
+                }
+
+                if (
+                    $status === 'cancelled' &&
+                    $order['current_status'] !== 'cancelled' &&
+                    $order['payment_status'] !== 'paid'
+                ) {
+                    $items = $this->db->prepare(
+                        'SELECT product_id, SUM(quantity) AS quantity
+                         FROM order_items WHERE order_id = :id GROUP BY product_id'
+                    );
+                    $items->execute(['id' => $order['id']]);
+                    $restoreStock = $this->db->prepare(
+                        'UPDATE products SET stock_quantity = stock_quantity + :quantity WHERE id = :id'
+                    );
+                    foreach ($items->fetchAll() as $item) {
+                        $restoreStock->execute([
+                            'quantity' => (int)$item['quantity'],
+                            'id' => $item['product_id'],
+                        ]);
+                    }
+                }
+
+                $update = $this->db->prepare(
+                    'UPDATE orders SET current_status = :status WHERE id = :id'
+                );
+                $update->execute(['status' => $status, 'id' => $order['id']]);
+                $this->db->commit();
                 return true;
+            } finally {
+                if ($this->db->inTransaction()) {
+                    $this->db->rollBack();
+                }
             }
-            $check = $this->db->prepare('SELECT 1 FROM orders WHERE order_code = :id');
-            $check->execute(['id' => $id]);
-            return (bool)$check->fetchColumn();
         }
 
-        $sql = "UPDATE orders SET order_status = :status";
-        if ($status === 'completed') {
-            $sql .= ", payment_status = 'paid'";
-        }
-        $sql .= ' WHERE id = :id';
-        $statement = $this->db->prepare($sql);
-        $statement->execute(['status' => $status, 'id' => $id]);
-        if ($statement->rowCount() > 0) {
+        $this->db->beginTransaction();
+        try {
+            $findOrder = $this->db->prepare(
+                'SELECT order_status, payment_status FROM orders WHERE id = :id FOR UPDATE'
+            );
+            $findOrder->execute(['id' => $id]);
+            $order = $findOrder->fetch();
+            if (!$order || ($order['order_status'] === 'cancelled' && $status !== 'cancelled')) {
+                return false;
+            }
+
+            if ($status === 'cancelled' && $order['order_status'] !== 'cancelled' && $order['payment_status'] !== 'paid') {
+                $items = $this->db->prepare(
+                    'SELECT product_id, SUM(quantity) AS quantity
+                     FROM order_items WHERE order_id = :id AND product_id IS NOT NULL GROUP BY product_id'
+                );
+                $items->execute(['id' => $id]);
+                $restoreStock = $this->db->prepare(
+                    'UPDATE products SET stock = stock + :quantity WHERE id = :id'
+                );
+                foreach ($items->fetchAll() as $item) {
+                    $restoreStock->execute([
+                        'quantity' => (int)$item['quantity'],
+                        'id' => $item['product_id'],
+                    ]);
+                }
+            }
+
+            $update = $this->db->prepare('UPDATE orders SET order_status = :status WHERE id = :id');
+            $update->execute(['status' => $status, 'id' => $id]);
+            $this->db->commit();
             return true;
+        } finally {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
         }
-        $check = $this->db->prepare('SELECT 1 FROM orders WHERE id = :id');
-        $check->execute(['id' => $id]);
-        return (bool)$check->fetchColumn();
+    }
+
+    public function confirmOrderPayment(string $id): bool
+    {
+        if ($this->legacySchema) {
+            $this->db->beginTransaction();
+            try {
+                $findOrder = $this->db->prepare(
+                    "SELECT o.id, o.current_status,
+                            COALESCE((SELECT p.status FROM payments p
+                                      WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), 'pending') AS payment_status
+                     FROM orders o WHERE o.order_code = :id FOR UPDATE"
+                );
+                $findOrder->execute(['id' => $id]);
+                $order = $findOrder->fetch();
+                if (!$order || $order['current_status'] === 'cancelled') {
+                    return false;
+                }
+                if ($order['payment_status'] === 'paid') {
+                    $this->db->commit();
+                    return true;
+                }
+
+                $update = $this->db->prepare(
+                    "UPDATE payments SET status = 'paid'
+                     WHERE order_id = :order_id AND status <> 'paid'"
+                );
+                $update->execute(['order_id' => $order['id']]);
+                if ($update->rowCount() === 0) {
+                    return false;
+                }
+
+                $items = $this->db->prepare(
+                    'SELECT product_id, SUM(quantity) AS quantity
+                     FROM order_items WHERE order_id = :id GROUP BY product_id'
+                );
+                $items->execute(['id' => $order['id']]);
+                $recordSales = $this->db->prepare(
+                    'UPDATE products SET sales_count = sales_count + :quantity WHERE id = :id'
+                );
+                foreach ($items->fetchAll() as $item) {
+                    $recordSales->execute([
+                        'quantity' => (int)$item['quantity'],
+                        'id' => $item['product_id'],
+                    ]);
+                }
+
+                $this->db->commit();
+                return true;
+            } finally {
+                if ($this->db->inTransaction()) {
+                    $this->db->rollBack();
+                }
+            }
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $findOrder = $this->db->prepare(
+                'SELECT payment_status, order_status FROM orders WHERE id = :id FOR UPDATE'
+            );
+            $findOrder->execute(['id' => $id]);
+            $order = $findOrder->fetch();
+            if (!$order || $order['order_status'] === 'cancelled') {
+                return false;
+            }
+            if ($order['payment_status'] === 'paid') {
+                $this->db->commit();
+                return true;
+            }
+
+            $update = $this->db->prepare(
+                "UPDATE orders SET payment_status = 'paid'
+                 WHERE id = :id AND payment_status = 'pending'"
+            );
+            $update->execute(['id' => $id]);
+            if ($update->rowCount() !== 1) {
+                return false;
+            }
+
+            $items = $this->db->prepare(
+                'SELECT product_id, SUM(quantity) AS quantity
+                 FROM order_items WHERE order_id = :id AND product_id IS NOT NULL GROUP BY product_id'
+            );
+            $items->execute(['id' => $id]);
+            $recordSales = $this->db->prepare(
+                'UPDATE products SET sales_count = sales_count + :quantity WHERE id = :id'
+            );
+            foreach ($items->fetchAll() as $item) {
+                $recordSales->execute([
+                    'quantity' => (int)$item['quantity'],
+                    'id' => $item['product_id'],
+                ]);
+            }
+
+            $this->db->commit();
+            return true;
+        } finally {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+        }
     }
 
     public function getCollections(): array
