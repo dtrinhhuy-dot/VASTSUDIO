@@ -240,7 +240,9 @@
             const isWish = window.StoreModel ? window.StoreModel.isInWishlist(product.id) : false;
             const hasSale = product.originalPrice && product.originalPrice > product.price;
             const discountPercent = hasSale ? Math.round((1 - product.price / product.originalPrice) * 100) : 0;
-            const isLowStock = product.stock <= 5;
+            const stock = Math.max(0, Number(product.stock) || 0);
+            const isOutOfStock = stock === 0;
+            const isLowStock = stock > 0 && stock <= 5;
             const isHot = (product.salesCount || 0) >= 80;
 
             // Color dots
@@ -267,7 +269,9 @@
                         <div class="card-badges">
                             ${hasSale ? `<span class="badge-sale">-${discountPercent}%</span>` : ''}
                             ${isHot ? `<span class="badge-tag-hot">HOT</span>` : ''}
-                            ${isLowStock ? `<span class="badge-low-stock">Chỉ còn ${product.stock}</span>` : ''}
+                            ${isOutOfStock
+                                ? '<span class="badge-out-of-stock">HẾT HÀNG</span>'
+                                : (isLowStock ? `<span class="badge-low-stock">Chỉ còn ${stock}</span>` : '')}
                         </div>
 
                         <button class="card-btn-wishlist ${isWish ? 'active' : ''}" 
@@ -280,8 +284,9 @@
                             <button class="btn-card-quickview" onclick="Storefront.openQuickView('${product.id}')">
                                 ${window.ICONS?.eye || ''} Xem nhanh
                             </button>
-                            <button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')">
-                                ${window.ICONS?.shoppingBag || ''} Thêm giỏ
+                            <button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')"
+                                    ${isOutOfStock ? 'disabled title="Sản phẩm đã hết hàng"' : ''}>
+                                ${window.ICONS?.shoppingBag || ''} ${isOutOfStock ? 'Hết hàng' : 'Thêm giỏ'}
                             </button>
                         </div>
                     </div>
@@ -303,7 +308,9 @@
                             <div class="card-colors-row" title="Màu sắc sẵn có">
                                 ${colorsHtml}
                             </div>
-                            <span class="card-stock-hint">Đã bán ${product.salesCount || 0}</span>
+                            <span class="card-stock-hint ${isOutOfStock ? 'out-of-stock' : ''}">
+                                ${isOutOfStock ? 'Hết hàng' : `Còn ${stock} sản phẩm`}
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -805,8 +812,14 @@
             if (stockEl) {
                 stockEl.innerHTML = product.stock > 0 
                     ? `<span style="color:var(--store-emerald); font-weight:700;">● Còn hàng (${product.stock} sản phẩm sẵn có)</span>` 
-                    : `<span style="color:var(--store-red); font-weight:700;">● Tạm hết hàng</span>`;
+                    : `<span style="color:var(--store-red); font-weight:700;">● HẾT HÀNG</span>`;
             }
+            const pdpActions = document.querySelectorAll('.btn-pdp-add-cart, .btn-pdp-buy-now');
+            pdpActions.forEach(button => {
+                button.disabled = product.stock <= 0;
+                button.style.opacity = product.stock <= 0 ? '0.58' : '';
+                button.style.cursor = product.stock <= 0 ? 'not-allowed' : '';
+            });
 
             // Price
             const hasSale = product.originalPrice && product.originalPrice > product.price;
@@ -895,7 +908,8 @@
         },
 
         adjustPDPQty(delta) {
-            this.state.pdpQty = Math.max(1, this.state.pdpQty + delta);
+            const stock = Math.max(1, Number(this.state.pdpProduct?.stock) || 1);
+            this.state.pdpQty = Math.min(stock, Math.max(1, this.state.pdpQty + delta));
             const display = document.getElementById('pdp-qty-display');
             if (display) display.textContent = this.state.pdpQty;
         },
@@ -904,12 +918,21 @@
             const product = this.state.pdpProduct;
             if (!product || !window.StoreModel) return;
 
-            window.StoreModel.addToCart(
+            if (product.stock <= 0) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
+
+            const added = window.StoreModel.addToCart(
                 product,
                 this.state.pdpSelectedSize,
                 this.state.pdpSelectedColor,
                 this.state.pdpQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.showToast(`Đã thêm ${this.state.pdpQty}x "${product.name}" vào giỏ hàng`, 'success');
             this.openCart();
@@ -919,12 +942,21 @@
             const product = this.state.pdpProduct;
             if (!product || !window.StoreModel) return;
 
-            window.StoreModel.addToCart(
+            if (product.stock <= 0) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
+
+            const added = window.StoreModel.addToCart(
                 product,
                 this.state.pdpSelectedSize,
                 this.state.pdpSelectedColor,
                 this.state.pdpQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.openCheckoutModal();
         },
@@ -2907,6 +2939,10 @@
             if (!window.StoreModel) return;
             const product = window.StoreModel.getProductById(productId);
             if (!product) return;
+            if ((Number(product.stock) || 0) <= 0) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             const size = product.sizes ? product.sizes[0] : 'M';
             const color = product.colors ? product.colors[0] : 'Tiêu chuẩn';
@@ -3150,8 +3186,9 @@
                             <button class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(1)">+</button>
                         </div>
 
-                        <button class="btn-hero-primary" onclick="Storefront.submitQuickViewAddToCart()" style="flex:1; justify-content:center; padding:12px 20px;">
-                            ${window.ICONS?.shoppingBag || ''} Thêm Vào Giỏ
+                        <button class="btn-hero-primary" onclick="Storefront.submitQuickViewAddToCart()"
+                                ${product.stock <= 0 ? 'disabled style="flex:1; justify-content:center; padding:12px 20px; opacity:0.58; cursor:not-allowed;"' : 'style="flex:1; justify-content:center; padding:12px 20px;"'}>
+                            ${window.ICONS?.shoppingBag || ''} ${product.stock <= 0 ? 'Hết hàng' : 'Thêm Vào Giỏ'}
                         </button>
                     </div>
 
@@ -3190,7 +3227,8 @@
         },
 
         adjustQuickViewQty(delta) {
-            this.state.quickViewQty = Math.max(1, this.state.quickViewQty + delta);
+            const stock = Math.max(1, Number(this.state.quickViewProduct?.stock) || 1);
+            this.state.quickViewQty = Math.min(stock, Math.max(1, this.state.quickViewQty + delta));
             const display = document.getElementById('qv-qty-display');
             if (display) display.textContent = this.state.quickViewQty;
         },
@@ -3198,13 +3236,21 @@
         submitQuickViewAddToCart() {
             const product = this.state.quickViewProduct;
             if (!product || !window.StoreModel) return;
+            if (product.stock <= 0) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
-            window.StoreModel.addToCart(
+            const added = window.StoreModel.addToCart(
                 product, 
                 this.state.selectedSize, 
                 this.state.selectedColor, 
                 this.state.quickViewQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.closeQuickView();
             this.showToast(`Đã thêm ${this.state.quickViewQty}x "${product.name}" vào giỏ hàng`, 'success');

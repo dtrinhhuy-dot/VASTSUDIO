@@ -343,7 +343,14 @@ $formAction = static function (string $action) use ($csrf): string {
                                     <td><?= $e($product['category']) ?></td><td><?= $e($product['collection'] ?: '—') ?></td>
                                     <td><?= $money($product['price']) ?><?php if ($product['original_price']): ?><br><small><?= $money($product['original_price']) ?></small><?php endif; ?></td>
                                     <td><?= $e(implode(', ', $product['sizes'])) ?><br><small><?= $e(implode(', ', $product['colors'])) ?></small></td>
-                                    <td><?= $e($product['stock']) ?></td><td><?= $e($product['sales_count']) ?></td><td><?= $product['status'] === 'active' ? 'Đang bán' : 'Bản nháp' ?></td>
+                                    <td>
+                                        <?php if ((int)$product['stock'] === 0): ?>
+                                            <strong style="color:#dc2626;">Hết hàng</strong>
+                                        <?php else: ?>
+                                            <?= $e($product['stock']) ?> sản phẩm
+                                        <?php endif; ?>
+                                    </td>
+                                    <td><?= $e($product['sales_count']) ?></td><td><?= $product['status'] === 'active' ? 'Đang bán' : 'Bản nháp' ?></td>
                                     <td><div class="admin-actions"><a href="admin.php?tab=products&amp;edit_product=<?= rawurlencode($product['id']) ?>">Sửa</a><details><summary>Xóa</summary><form method="post"><?= $formAction('product_delete') ?><input type="hidden" name="id" value="<?= $e($product['id']) ?>"><button class="btn-danger" type="submit">Xác nhận xóa</button></form></details></div></td>
                                 </tr>
                             <?php endforeach; ?></tbody>
