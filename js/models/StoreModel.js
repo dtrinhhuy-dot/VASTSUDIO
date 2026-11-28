@@ -860,9 +860,6 @@
             const order = orders.find(o => o.id === orderId);
             if (order) {
                 order.orderStatus = newStatus;
-                if (newStatus === 'completed' && order.paymentStatus !== 'Đã thanh toán') {
-                    order.paymentStatus = 'Đã thanh toán';
-                }
                 localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(orders));
                 return order;
             }
@@ -871,13 +868,14 @@
 
         createOrder(orderInput) {
             const orders = this.getOrders();
-            const orderId = 'VAST-' + (Math.floor(1000 + Math.random() * 9000));
+            const orderId = orderInput.id || ('VAST-' + (Math.floor(1000 + Math.random() * 9000)));
             const newOrder = {
                 id: orderId,
                 customerName: orderInput.customerName || 'Khách VAST',
                 customerPhone: orderInput.customerPhone || '',
                 customerEmail: orderInput.customerEmail || '',
                 shippingAddress: orderInput.shippingAddress || '',
+                shippingMethod: orderInput.shippingMethod || '',
                 items: orderInput.items || [],
                 subtotal: orderInput.subtotal || 0,
                 shippingFee: orderInput.shippingFee || 0,
@@ -885,7 +883,7 @@
                 couponCode: orderInput.couponCode || null,
                 total: orderInput.total || 0,
                 paymentMethod: orderInput.paymentMethod || 'COD (Thanh toán khi nhận hàng)',
-                paymentStatus: (orderInput.paymentMethod && orderInput.paymentMethod.includes('QR')) ? 'Đã thanh toán' : 'Chưa thanh toán',
+                paymentStatus: orderInput.paymentStatus || 'pending',
                 orderStatus: 'pending',
                 note: orderInput.note || '',
                 createdAt: new Date().toISOString().replace('T', ' ').substring(0, 16)
@@ -899,7 +897,6 @@
                 const prd = products.find(p => p.id === item.id);
                 if (prd) {
                     prd.stock = Math.max(0, (prd.stock || 0) - (item.quantity || 1));
-                    prd.salesCount = (prd.salesCount || 0) + (item.quantity || 1);
                 }
             });
             localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(products));
@@ -994,6 +991,9 @@
         }
 
         addToCart(product, size, color, quantity = 1) {
+            const stock = Math.max(0, Number(product.stock) || 0);
+            if (stock === 0) return false;
+
             const cart = this.getCart();
             const chosenSize = size || (product.sizes && product.sizes[0]) || 'M';
             const chosenColor = color || (product.colors && product.colors[0]) || 'Tiêu chuẩn';
@@ -1003,7 +1003,8 @@
             );
 
             if (existingIndex > -1) {
-                cart[existingIndex].quantity += quantity;
+                const newQuantity = cart[existingIndex].quantity + Math.max(1, quantity);
+                cart[existingIndex].quantity = Math.min(stock, newQuantity);
             } else {
                 cart.push({
                     id: product.id,
@@ -1014,12 +1015,12 @@
                     fallbackImage: product.fallbackImage,
                     size: chosenSize,
                     color: chosenColor,
-                    quantity: quantity
+                    quantity: Math.min(stock, Math.max(1, quantity))
                 });
             }
 
             this.saveCart(cart);
-            return cart;
+            return true;
         }
 
         updateCartQuantity(index, quantity) {
@@ -1028,7 +1029,9 @@
                 if (quantity <= 0) {
                     cart.splice(index, 1);
                 } else {
-                    cart[index].quantity = quantity;
+                    const product = this.getProductById(cart[index].id);
+                    const stock = product ? Math.max(0, Number(product.stock) || 0) : quantity;
+                    cart[index].quantity = Math.min(quantity, stock);
                 }
                 this.saveCart(cart);
             }
