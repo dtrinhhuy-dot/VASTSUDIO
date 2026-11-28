@@ -2428,7 +2428,7 @@
             const res = window.StoreModel.loginCustomer(identifier, password);
             if (res.success) {
                 this.showToast(`Chào mừng bạn quay trở lại, ${res.user.name}!`, 'success');
-                
+
                 // Check if redirected from checkout
                 const params = new URLSearchParams(window.location.search);
                 const redirect = params.get('redirect');
