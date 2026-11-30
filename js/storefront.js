@@ -35,7 +35,8 @@
             pdpProduct: null,
             pdpSelectedSize: null,
             pdpSelectedColor: null,
-            pdpQty: 1
+            pdpQty: 1,
+            paymentPollingTimer: null
         },
 
         // --- INIT STOREFRONT ---
@@ -181,6 +182,115 @@
         // --- HELPER: FORMAT CURRENCY ---
         formatMoney(num) {
             return (num || 0).toLocaleString('vi-VN') + ' ₫';
+        },
+
+        paymentStatusLabel(status) {
+            const labels = {
+                pending: 'Chờ xác nhận thanh toán',
+                paid: 'Thanh toán thành công',
+                refunded: 'Đã hoàn tiền',
+                'chưa thanh toán': 'Chờ xác nhận thanh toán',
+                'đã thanh toán': 'Thanh toán thành công'
+            };
+            const normalized = String(status || '').toLowerCase();
+            return labels[normalized] || status || 'Chờ xác nhận thanh toán';
+        },
+
+        checkoutConfirmationContent(status) {
+            if (status === 'paid') {
+                return {
+                    icon: '✓',
+                    eyebrow: 'CẢM ƠN BẠN ĐÃ MUA HÀNG',
+                    title: 'ĐẶT HÀNG THÀNH CÔNG!',
+                    message: 'Admin đã xác nhận thanh toán. Đơn hàng của bạn sẽ sớm được xử lý.',
+                    banner: 'THANH TOÁN ĐÃ XÁC NHẬN'
+                };
+            }
+            if (status === 'refunded') {
+                return {
+                    icon: '↩',
+                    eyebrow: 'CẬP NHẬT THANH TOÁN',
+                    title: 'ĐÃ HOÀN TIỀN',
+                    message: 'Khoản thanh toán cho đơn hàng này đã được hoàn lại.',
+                    banner: 'ĐÃ HOÀN TIỀN'
+                };
+            }
+            return {
+                icon: '…',
+                eyebrow: 'TRẠNG THÁI ĐƠN HÀNG',
+                title: 'ĐANG CHỜ ADMIN XÁC NHẬN',
+                message: 'Đơn hàng đã được ghi nhận. Trạng thái thành công sẽ hiển thị sau khi Admin xác nhận thanh toán.',
+                banner: 'CHỜ XÁC NHẬN THANH TOÁN'
+            };
+        },
+
+        updateCheckoutConfirmation(status) {
+            const normalizedStatus = String(status || '').toLowerCase();
+            const content = this.checkoutConfirmationContent(normalizedStatus);
+            const icon = document.getElementById('checkout-confirmation-icon');
+            const banner = document.getElementById('checkout-payment-status-banner');
+            const eyebrow = document.getElementById('checkout-confirmation-eyebrow');
+            const title = document.getElementById('checkout-confirmation-title');
+            const message = document.getElementById('checkout-confirmation-message');
+
+            if (icon) {
+                icon.textContent = content.icon;
+                icon.classList.toggle('is-pending', normalizedStatus !== 'paid');
+            }
+            if (banner) {
+                banner.textContent = content.banner;
+                banner.className = `checkout-payment-status ${normalizedStatus === 'paid' ? 'is-paid' : 'is-pending'}`;
+            }
+            if (eyebrow) eyebrow.textContent = content.eyebrow;
+            if (title) title.textContent = content.title;
+            if (message) message.textContent = content.message;
+        },
+
+        stopPaymentStatusPolling() {
+            if (this.state.paymentPollingTimer) {
+                window.clearInterval(this.state.paymentPollingTimer);
+                this.state.paymentPollingTimer = null;
+            }
+        },
+
+        startPaymentStatusPolling(orderId, statusElementId, noteElementId) {
+            this.stopPaymentStatusPolling();
+            let inFlight = false;
+            const poll = async () => {
+                const statusElement = document.getElementById(statusElementId);
+                if (!statusElement) {
+                    this.stopPaymentStatusPolling();
+                    return;
+                }
+                if (inFlight) return;
+                inFlight = true;
+                try {
+                    const response = await fetch(`api.php?action=order_track&q=${encodeURIComponent(orderId)}`);
+                    if (!response.ok) throw new Error(`Payment status request failed (${response.status})`);
+                    const payload = await response.json();
+                    if (!payload?.ok || !payload.order) throw new Error('Payment status response did not contain an order');
+
+                    const status = payload.order.paymentStatus;
+                    statusElement.textContent = this.paymentStatusLabel(status);
+                    this.updateCheckoutConfirmation(status);
+                    const noteElement = document.getElementById(noteElementId);
+                    if (status === 'pending') {
+                        if (noteElement) noteElement.textContent = 'Đang chờ Admin xác nhận thanh toán.';
+                    } else {
+                        if (noteElement) noteElement.textContent = '';
+                        this.stopPaymentStatusPolling();
+                    }
+                } catch (error) {
+                    const noteElement = document.getElementById(noteElementId);
+                    if (noteElement) noteElement.textContent = 'Chưa thể cập nhật trạng thái tự động. Vui lòng tải lại trang để kiểm tra.';
+                    console.error('Unable to refresh payment status:', error);
+                } finally {
+                    inFlight = false;
+                }
+            };
+
+            void poll();
+            this.state.paymentPollingTimer = window.setInterval(poll, 10000);
         },
 
         // --- HELPER: TOAST NOTIFICATION ---
@@ -1161,6 +1271,7 @@
         },
 
         renderTrackingDetails(order, container) {
+            this.stopPaymentStatusPolling();
             const statusStyleMap = {
                 pending: ['Chờ xác nhận', 'badge-warning', 1],
                 confirmed: ['Đã xác nhận', 'badge-info', 2],
@@ -1298,13 +1409,18 @@
                                     <span style="color:var(--store-gold);">${this.formatMoney(order.total)}</span>
                                 </div>
                                 <div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">
-                                    Hình thức: <strong>${order.paymentMethod}</strong> (${order.paymentStatus})
+                                    Hình thức: <strong>${order.paymentMethod}</strong> (<strong id="tracking-payment-status">${this.paymentStatusLabel(order.paymentStatus)}</strong>)
+                                    <span id="tracking-payment-status-note" style="display:block;font-size:.72rem" aria-live="polite">${order.paymentStatus === 'pending' ? 'Đang chờ Admin xác nhận thanh toán.' : ''}</span>
                                 </div>
                             </div>
                         </div>
                     </div>
                 </div>
             `;
+
+            if (order.paymentStatus === 'pending') {
+                this.startPaymentStatusPolling(order.id, 'tracking-payment-status', 'tracking-payment-status-note');
+            }
         },
 
         handleCancelOrder(orderId) {
@@ -1406,39 +1522,18 @@
                                            value="${savedCustomer.email || ''}">
                                 </div>
 
-                                <div class="form-group-3col">
+                                <div class="form-group-2col">
                                     <div>
                                         <label class="checkout-label">Tỉnh / Thành phố <span class="required">*</span></label>
                                         <select id="checkout-city" class="checkout-select" required onchange="Storefront.handleCityChange(this.value)">
                                             <option value="">-- Chọn Tỉnh/TP --</option>
-                                            <option value="Hà Nội" ${savedCustomer.city === 'Hà Nội' ? 'selected' : ''}>Hà Nội</option>
-                                            <option value="TP. Hồ Chí Minh" ${savedCustomer.city === 'TP. Hồ Chí Minh' ? 'selected' : ''}>TP. Hồ Chí Minh</option>
-                                            <option value="Đà Nẵng" ${savedCustomer.city === 'Đà Nẵng' ? 'selected' : ''}>Đà Nẵng</option>
-                                            <option value="Hải Phòng" ${savedCustomer.city === 'Hải Phòng' ? 'selected' : ''}>Hải Phòng</option>
-                                            <option value="Cần Thơ" ${savedCustomer.city === 'Cần Thơ' ? 'selected' : ''}>Cần Thơ</option>
-                                            <option value="Bình Dương" ${savedCustomer.city === 'Bình Dương' ? 'selected' : ''}>Bình Dương</option>
-                                            <option value="Đồng Nai" ${savedCustomer.city === 'Đồng Nai' ? 'selected' : ''}>Đồng Nai</option>
-                                            <option value="Quảng Ninh" ${savedCustomer.city === 'Quảng Ninh' ? 'selected' : ''}>Quảng Ninh</option>
-                                            <option value="Bắc Ninh" ${savedCustomer.city === 'Bắc Ninh' ? 'selected' : ''}>Bắc Ninh</option>
-                                            <option value="Khánh Hòa" ${savedCustomer.city === 'Khánh Hòa' ? 'selected' : ''}>Khánh Hòa</option>
-                                            <option value="Lâm Đồng" ${savedCustomer.city === 'Lâm Đồng' ? 'selected' : ''}>Lâm Đồng</option>
-                                            <option value="Thừa Thiên Huế" ${savedCustomer.city === 'Thừa Thiên Huế' ? 'selected' : ''}>Thừa Thiên Huế</option>
-                                            <option value="Nghệ An" ${savedCustomer.city === 'Nghệ An' ? 'selected' : ''}>Nghệ An</option>
-                                            <option value="Thanh Hóa" ${savedCustomer.city === 'Thanh Hóa' ? 'selected' : ''}>Thanh Hóa</option>
-                                            <option value="Khác">Tỉnh thành khác</option>
                                         </select>
                                     </div>
                                     <div>
-                                        <label class="checkout-label">Quận / Huyện <span class="required">*</span></label>
-                                        <input type="text" id="checkout-district" class="checkout-input" 
-                                               placeholder="Quận / Huyện" 
-                                               value="${savedCustomer.district || ''}" required>
-                                    </div>
-                                    <div>
                                         <label class="checkout-label">Phường / Xã <span class="required">*</span></label>
-                                        <input type="text" id="checkout-ward" class="checkout-input" 
-                                               placeholder="Phường / Xã" 
-                                               value="${savedCustomer.ward || ''}" required>
+                                        <select id="checkout-ward" class="checkout-select" required disabled>
+                                            <option value="">-- Chọn Tỉnh/TP trước --</option>
+                                        </select>
                                     </div>
                                 </div>
 
@@ -1666,6 +1761,7 @@
             `;
 
             this.updateCheckoutSummary();
+            this.loadCheckoutProvinces(savedCustomer);
 
             // Refresh icons
             if (window.ICONS) {
@@ -1922,8 +2018,87 @@
             this.updateCheckoutSummary();
         },
 
-        handleCityChange(city) {
-            // Optional hook for city specific adjustments
+        normalizeAddressName(name) {
+            return (name || '')
+                .replace(/^(Thành phố|Tỉnh|TP\.?|Thị xã)\s+/iu, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+        },
+
+        async loadCheckoutProvinces(savedCustomer) {
+            const citySelect = document.getElementById('checkout-city');
+            if (!citySelect) return;
+
+            try {
+                const response = await fetch('https://provinces.open-api.vn/api/v2/p/');
+                if (!response.ok) throw new Error('Không tải được danh sách tỉnh/thành.');
+                const provinces = await response.json();
+                if (!Array.isArray(provinces)) throw new Error('Danh sách tỉnh/thành không hợp lệ.');
+
+                provinces.forEach(province => {
+                    const option = document.createElement('option');
+                    option.value = String(province.code);
+                    option.textContent = province.name;
+                    citySelect.appendChild(option);
+                });
+
+                const savedCity = this.normalizeAddressName(savedCustomer?.city || '');
+                const savedProvince = provinces.find(province =>
+                    this.normalizeAddressName(province.name) === savedCity
+                );
+                if (savedProvince) {
+                    citySelect.value = String(savedProvince.code);
+                    await this.handleCityChange(savedProvince.code, savedCustomer?.ward || '');
+                }
+            } catch (error) {
+                citySelect.innerHTML = '<option value="">-- Không tải được Tỉnh/TP --</option>';
+                this.showToast(error.message || 'Không thể tải danh sách tỉnh/thành.', 'error');
+            }
+        },
+
+        async handleCityChange(provinceCode, savedWard = '') {
+            const wardSelect = document.getElementById('checkout-ward');
+            if (!wardSelect) return;
+
+            const requestId = (this.state.checkoutWardRequestId || 0) + 1;
+            this.state.checkoutWardRequestId = requestId;
+            wardSelect.disabled = true;
+            wardSelect.innerHTML = '<option value="">-- Đang tải Phường/Xã --</option>';
+
+            if (!provinceCode) {
+                wardSelect.innerHTML = '<option value="">-- Chọn Tỉnh/TP trước --</option>';
+                return;
+            }
+
+            try {
+                const response = await fetch(`https://provinces.open-api.vn/api/v2/p/${encodeURIComponent(provinceCode)}?depth=2`);
+                if (!response.ok) throw new Error('Không tải được danh sách phường/xã.');
+                const province = await response.json();
+                if (requestId !== this.state.checkoutWardRequestId) return;
+                if (!Array.isArray(province.wards)) throw new Error('Danh sách phường/xã không hợp lệ.');
+
+                wardSelect.innerHTML = '<option value="">-- Chọn Phường/Xã --</option>';
+                province.wards.forEach(ward => {
+                    const option = document.createElement('option');
+                    option.value = ward.name;
+                    option.textContent = ward.name;
+                    wardSelect.appendChild(option);
+                });
+
+                if (savedWard) {
+                    const savedNormalizedWard = this.normalizeAddressName(savedWard);
+                    const match = province.wards.find(ward =>
+                        this.normalizeAddressName(ward.name) === savedNormalizedWard
+                    );
+                    if (match) wardSelect.value = match.name;
+                }
+                wardSelect.disabled = false;
+            } catch (error) {
+                if (requestId !== this.state.checkoutWardRequestId) return;
+                wardSelect.innerHTML = '<option value="">-- Không tải được Phường/Xã --</option>';
+                this.showToast(error.message || 'Không thể tải danh sách phường/xã.', 'error');
+            }
         },
 
         async submitCheckoutPage(e) {
@@ -1933,14 +2108,15 @@
             const name = document.getElementById('checkout-fullname')?.value.trim();
             const phone = document.getElementById('checkout-phone')?.value.trim();
             const email = document.getElementById('checkout-email')?.value.trim();
-            const city = document.getElementById('checkout-city')?.value.trim();
-            const district = document.getElementById('checkout-district')?.value.trim();
-            const ward = document.getElementById('checkout-ward')?.value.trim();
+            const citySelect = document.getElementById('checkout-city');
+            const wardSelect = document.getElementById('checkout-ward');
+            const city = citySelect?.selectedOptions?.[0]?.textContent?.trim() || '';
+            const ward = wardSelect?.value.trim() || '';
             const addressDetail = document.getElementById('checkout-address-detail')?.value.trim();
             const note = document.getElementById('checkout-notes')?.value.trim();
             const saveInfo = document.getElementById('checkout-save-info')?.checked;
 
-            if (!name || !phone || !city || !district || !ward || !addressDetail) {
+            if (!name || !phone || !citySelect?.value || !ward || !addressDetail) {
                 this.showToast('Vui lòng điền đầy đủ các thông tin bắt buộc (*)!', 'error');
                 return;
             }
@@ -1959,7 +2135,7 @@
                 return;
             }
 
-            const fullAddress = `${addressDetail}, Phường/Xã ${ward}, Quận/Huyện ${district}, ${city}`;
+            const fullAddress = `${addressDetail}, ${ward}, ${city}`;
             const shippingMethodName = this.state.checkoutShipping === 'express'
                 ? 'Giao Hỏa Tốc Express (2-4 giờ)'
                 : 'Giao Tiêu Chuẩn (2-3 ngày)';
@@ -1996,7 +2172,7 @@
 
                 if (saveInfo) {
                     localStorage.setItem('vast_customer_info', JSON.stringify({
-                        name, phone: cleanPhone, email, city, district, ward, addressDetail, note
+                        name, phone: cleanPhone, email, city, ward, addressDetail, note
                     }));
                 }
 
@@ -2004,7 +2180,7 @@
                 this.state.appliedCoupon = null;
 
                 this.renderCheckoutSuccess(payload.order, fullAddress);
-                this.showToast(`Đặt hàng thành công! Mã đơn: ${payload.order.id}`, 'success');
+                this.showToast(`Đơn hàng đã được ghi nhận, đang chờ Admin xác nhận thanh toán. Mã đơn: ${payload.order.id}`, 'info');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             } catch (err) {
                 this.showToast(err.message || 'Đặt hàng thất bại, vui lòng thử lại.', 'error');
@@ -2018,6 +2194,7 @@
         renderCheckoutSuccess(order, fullAddress) {
             const container = document.getElementById('checkout-main-content');
             if (!container) return;
+            this.stopPaymentStatusPolling();
 
             // Update Steps indicator
             const stepCheckout = document.getElementById('step-indicator-checkout');
@@ -2041,14 +2218,15 @@
 
             container.innerHTML = `
                 <div class="order-success-screen">
-                    <div class="success-icon-badge">✓</div>
-                    <span class="section-label" style="margin-bottom:4px;">Cảm ơn bạn đã mua hàng</span>
-                    <h1 style="font-family:var(--store-font-heading); font-size:2rem; font-weight:800; margin:4px 0 12px; text-transform:uppercase;">
-                        ĐẶT HÀNG THÀNH CÔNG!
+                    <div id="checkout-confirmation-icon" class="success-icon-badge is-pending">…</div>
+                    <span id="checkout-confirmation-eyebrow" class="section-label" style="margin-bottom:4px;">TRẠNG THÁI ĐƠN HÀNG</span>
+                    <h1 id="checkout-confirmation-title" style="font-family:var(--store-font-heading); font-size:2rem; font-weight:800; margin:4px 0 12px; text-transform:uppercase;">
+                        ĐANG CHỜ ADMIN XÁC NHẬN
                     </h1>
-                    <p style="color:var(--text-secondary); margin:0 auto 16px; font-size:0.95rem; max-width:540px;">
-                        Đơn hàng của bạn đã được tiếp nhận vào hệ thống quản lý VAST STUDIO. Đội ngũ CSKH sẽ liên hệ xác nhận và tiến hành đóng gói ngay.
+                    <p id="checkout-confirmation-message" style="color:var(--text-secondary); margin:0 auto 16px; font-size:0.95rem; max-width:540px;">
+                        Đơn hàng đã được ghi nhận. Trạng thái thành công sẽ hiển thị sau khi Admin xác nhận thanh toán.
                     </p>
+                    <div id="checkout-payment-status-banner" class="checkout-payment-status is-pending">CHỜ XÁC NHẬN THANH TOÁN</div>
 
                     <div>
                         <div class="success-order-id-box">
@@ -2131,7 +2309,10 @@
                             </tr>
                             <tr>
                                 <td>Hình thức thanh toán:</td>
-                                <td><strong>${order.paymentMethod}</strong> (${order.paymentStatus || 'Chờ xác nhận'})</td>
+                                <td>
+                                    <strong>${order.paymentMethod}</strong> (<strong id="checkout-payment-status">${this.paymentStatusLabel(order.paymentStatus)}</strong>)
+                                    <span id="checkout-payment-status-note" style="display:block;font-size:.72rem" aria-live="polite">${order.paymentStatus === 'pending' ? 'Đang chờ Admin xác nhận thanh toán.' : ''}</span>
+                                </td>
                             </tr>
                             ${order.note ? `
                             <tr>
@@ -2182,11 +2363,17 @@
                 </div>
             `;
 
+            this.updateCheckoutConfirmation(order.paymentStatus);
+
             if (window.ICONS) {
                 container.querySelectorAll('[data-icon]').forEach(el => {
                     const iconName = el.getAttribute('data-icon');
                     if (window.ICONS[iconName]) el.innerHTML = window.ICONS[iconName];
                 });
+            }
+
+            if (order.paymentStatus === 'pending') {
+                this.startPaymentStatusPolling(order.id, 'checkout-payment-status', 'checkout-payment-status-note');
             }
         },
 
