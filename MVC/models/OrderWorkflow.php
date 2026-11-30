@@ -140,4 +140,142 @@ class OrderWorkflow
     {
         return $orderStatus === self::STATUS_COMPLETED;
     }
+
+    public static function paymentStageOptions(): array
+    {
+        return [
+            'all' => 'Tất cả',
+            'awaiting_approval' => 'Cần Admin duyệt',
+            'awaiting_payment' => 'Chờ khách TT',
+            'sepay_detected' => 'SePay đã nhận',
+            'proof_uploaded' => 'Đã gửi bill',
+            'proof_rejected' => 'Từ chối bill',
+            'cod_pending' => 'COD chờ thu',
+            'paid' => 'Đã thanh toán',
+            'refunded' => 'Đã hoàn tiền',
+        ];
+    }
+
+    public static function isOnlinePaymentMethod(string $paymentMethod): bool
+    {
+        return stripos($paymentMethod, 'cod') === false;
+    }
+
+    /**
+     * Resolve unified payment stage used identically across Storefront and Admin.
+     */
+    public static function resolvePaymentStage(array $order): array
+    {
+        $paymentStatus = (string)($order['payment_status'] ?? 'pending');
+        $orderStatus = (string)($order['order_status'] ?? $order['current_status'] ?? self::STATUS_PENDING);
+        $isCod = !self::isOnlinePaymentMethod((string)($order['payment_method'] ?? ''));
+
+        $sepayDetected = !empty($order['sepay_detected']) || !empty($order['sepay_tx']);
+        if (!$sepayDetected && !empty($order['sepay_transactions']) && is_array($order['sepay_transactions'])) {
+            foreach ($order['sepay_transactions'] as $tx) {
+                if (in_array((string)($tx['match_status'] ?? ''), ['matched', 'overpaid'], true)) {
+                    $sepayDetected = true;
+                    break;
+                }
+            }
+        }
+
+        $proofs = $order['payment_proofs'] ?? $order['proofs'] ?? [];
+        $latestProof = is_array($proofs) && !empty($proofs) ? $proofs[0] : null;
+        $latestProofStatus = is_array($latestProof) ? (string)($latestProof['status'] ?? 'pending_review') : '';
+
+        if ($paymentStatus === 'refunded') {
+            return [
+                'code' => 'refunded',
+                'label' => 'Đã hoàn tiền',
+                'shortLabel' => 'Đã hoàn tiền',
+                'badge' => 'badge-danger',
+                'needsAdminApproval' => false,
+                'requiresCustomerPayment' => false,
+                'isOnline' => !$isCod,
+            ];
+        }
+
+        if ($orderStatus === self::STATUS_CANCELLED) {
+            return [
+                'code' => 'cancelled',
+                'label' => 'Đơn hàng đã hủy',
+                'shortLabel' => 'Đã hủy',
+                'badge' => 'badge-danger',
+                'needsAdminApproval' => false,
+                'requiresCustomerPayment' => false,
+                'isOnline' => !$isCod,
+            ];
+        }
+
+        if ($paymentStatus === 'paid') {
+            return [
+                'code' => 'paid',
+                'label' => $isCod ? 'Đã thanh toán (COD)' : 'Đã thanh toán (Admin đã duyệt)',
+                'shortLabel' => 'Đã thanh toán',
+                'badge' => 'badge-success',
+                'needsAdminApproval' => false,
+                'requiresCustomerPayment' => false,
+                'isOnline' => !$isCod,
+            ];
+        }
+
+        if ($isCod) {
+            return [
+                'code' => 'cod_pending',
+                'label' => 'COD — Thanh toán khi nhận hàng',
+                'shortLabel' => 'COD chờ thu hộ',
+                'badge' => 'badge-neutral',
+                'needsAdminApproval' => false,
+                'requiresCustomerPayment' => false,
+                'isOnline' => false,
+            ];
+        }
+
+        if ($sepayDetected) {
+            return [
+                'code' => 'sepay_detected',
+                'label' => 'SePay đã nhận tiền — Chờ Admin duyệt',
+                'shortLabel' => 'SePay đã nhận · Chờ duyệt',
+                'badge' => 'badge-info',
+                'needsAdminApproval' => true,
+                'requiresCustomerPayment' => true,
+                'isOnline' => true,
+            ];
+        }
+
+        if ($latestProofStatus === 'rejected') {
+            return [
+                'code' => 'proof_rejected',
+                'label' => 'Bill bị từ chối — Cần gửi lại',
+                'shortLabel' => 'Từ chối bill · Gửi lại',
+                'badge' => 'badge-danger',
+                'needsAdminApproval' => true,
+                'requiresCustomerPayment' => true,
+                'isOnline' => true,
+            ];
+        }
+
+        if ($latestProofStatus !== '') {
+            return [
+                'code' => 'proof_uploaded',
+                'label' => 'Đã gửi bill — Chờ Admin duyệt',
+                'shortLabel' => 'Đã gửi bill · Chờ duyệt',
+                'badge' => 'badge-warning',
+                'needsAdminApproval' => true,
+                'requiresCustomerPayment' => true,
+                'isOnline' => true,
+            ];
+        }
+
+        return [
+            'code' => 'awaiting_payment',
+            'label' => 'Chờ khách thanh toán QR & tải bill',
+            'shortLabel' => 'Chờ khách TT',
+            'badge' => 'badge-warning',
+            'needsAdminApproval' => false,
+            'requiresCustomerPayment' => true,
+            'isOnline' => true,
+        ];
+    }
 }

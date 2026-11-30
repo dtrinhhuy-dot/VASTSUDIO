@@ -39,6 +39,13 @@ class FrontController
             return;
         }
 
+        if ($route === 'sepay-webhook') {
+            require_once __DIR__ . '/ApiController.php';
+            $_GET['action'] = 'sepay_webhook';
+            (new ApiController())->handle();
+            return;
+        }
+
         if ($route === 'auth') {
             require_once __DIR__ . '/AuthPageController.php';
             (new AuthPageController())->render();

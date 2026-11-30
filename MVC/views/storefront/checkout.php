@@ -20,19 +20,24 @@ include __DIR__ . '/../partials/header.php';
 
             <!-- Checkout Step Progress Indicator -->
             <div class="checkout-steps-bar">
-                <div class="checkout-step-item done" onclick="Storefront.openCart()">
+                <div class="checkout-step-item done" id="step-indicator-cart" onclick="Storefront.openCart()">
                     <div class="checkout-step-num"><span data-icon="check"></span></div>
                     <div class="checkout-step-label">1. Giỏ hàng</div>
                 </div>
-                <div class="checkout-step-divider active"></div>
+                <div class="checkout-step-divider active" id="step-divider-checkout"></div>
                 <div class="checkout-step-item active" id="step-indicator-checkout">
                     <div class="checkout-step-num">2</div>
-                    <div class="checkout-step-label">2. Giao hàng & Thanh toán</div>
+                    <div class="checkout-step-label">2. Giao hàng &amp; Phương thức</div>
+                </div>
+                <div class="checkout-step-divider" id="step-divider-payment"></div>
+                <div class="checkout-step-item" id="step-indicator-payment">
+                    <div class="checkout-step-num">3</div>
+                    <div class="checkout-step-label">3. Thanh toán</div>
                 </div>
                 <div class="checkout-step-divider" id="step-divider-success"></div>
                 <div class="checkout-step-item" id="step-indicator-success">
-                    <div class="checkout-step-num">3</div>
-                    <div class="checkout-step-label">3. Hoàn tất đặt hàng</div>
+                    <div class="checkout-step-num">4</div>
+                    <div class="checkout-step-label">4. Hoàn tất</div>
                 </div>
             </div>
 

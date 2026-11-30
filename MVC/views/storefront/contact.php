@@ -17,7 +17,7 @@ include __DIR__ . '/../partials/header.php';
 
         <div class="section-title-wrap" style="margin-bottom: 32px;">
             <span class="section-label">Kết Nối Trực Tiếp</span>
-            <h1 style="font-family: var(--store-font-heading); font-size: 2.2rem; font-weight: 800; margin: 6px 0; text-transform: uppercase;">
+            <h1 style="font-family: var(--store-font-heading); font-size: 2.1rem; font-weight: 500; margin: 6px 0;">
                 HỆ THỐNG STORE & LIÊN HỆ
             </h1>
             <p style="color: var(--text-secondary); margin: 0; font-size: 0.95rem;">
@@ -84,8 +84,9 @@ include __DIR__ . '/../partials/header.php';
                     </div>
                 </div>
 
-                <div style="background: var(--bg-surface); border: 1px dashed var(--border-color); border-radius: var(--radius-md); padding: 18px 24px; font-size: 0.85rem; color: var(--text-secondary);">
-                    💡 <strong>Đặc quyền khi ghé thăm Showroom:</strong> Phòng thử đồ VIP cách âm rộng rãi, quầy nước welcome drink miễn phí và tư vấn phối đồ streetwear 1-1 từ stylist của hãng.
+                <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 16px 20px; font-size: 0.85rem; color: var(--text-secondary); display: flex; gap: 12px; align-items: flex-start;">
+                    <span data-icon="store" style="color: var(--store-gold); flex-shrink: 0; margin-top: 2px;"></span>
+                    <div><strong>Trải nghiệm tại showroom:</strong> Phòng thử đồ riêng, hỗ trợ chỉnh sửa gấu quần và tư vấn chọn size trực tiếp theo dáng người.</div>
                 </div>
             </div>
 

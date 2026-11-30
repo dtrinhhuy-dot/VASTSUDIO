@@ -31,7 +31,7 @@ class CustomerAuthController
             }
             $this->respond(200, [
                 'success' => true,
-                'user' => $_SESSION['customer_user'] ?? null,
+                'user' => $_SESSION['customer_user_profile'] ?? $_SESSION['customer_user'] ?? null,
                 'csrf' => self::csrfToken(),
             ]);
         }
@@ -84,7 +84,7 @@ class CustomerAuthController
                 ]);
             }
             if ($action === 'logout') {
-                unset($_SESSION['customer_user']);
+                unset($_SESSION['customer_user'], $_SESSION['customer_user_id'], $_SESSION['customer_user_profile']);
                 session_regenerate_id(true);
                 $_SESSION['customer_csrf'] = bin2hex(random_bytes(32));
                 $this->respond(200, [
@@ -110,6 +110,15 @@ class CustomerAuthController
     {
         session_regenerate_id(true);
         $_SESSION['customer_user'] = $user;
+        $_SESSION['customer_user_id'] = (int)$user['id'];
+        $_SESSION['customer_user_profile'] = [
+            'id' => (int)$user['id'],
+            'name' => $user['name'],
+            'email' => $user['email'],
+            'phone' => $user['phone'] ?? '',
+            'city' => $user['city'] ?? 'Hà Nội',
+            'tier' => $user['tier'] ?? 'Thành viên Standard',
+        ];
         $_SESSION['customer_csrf'] = bin2hex(random_bytes(32));
     }
 
