@@ -3,4 +3,6 @@ includes/smtp.local.php
 includes/sepay.local.php
 uploads/returns/*
 !uploads/returns/.gitkeep
+uploads/bills/*
+!uploads/bills/.gitkeep
 node_modules/

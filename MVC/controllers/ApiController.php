@@ -76,6 +76,7 @@ class ApiController
                         $order = $service->getOrderFullDetail($orderCode) ?? $order;
                     }
                     $qrInfo = $sepay->buildQrData($order);
+                    $stage = $order['payment_stage'] ?? OrderWorkflow::resolvePaymentStage($order);
                     echo json_encode([
                         'ok' => true,
                         'orderId' => $order['id'],
@@ -83,9 +84,16 @@ class ApiController
                         'statusLabel' => OrderWorkflow::statusLabel((string)$order['order_status']),
                         'paymentMethod' => $order['payment_method'],
                         'paymentStatus' => $order['payment_status'],
+                        'paymentStage' => $stage['code'],
+                        'paymentStageLabel' => $stage['label'],
+                        'paymentStageShortLabel' => $stage['shortLabel'],
+                        'requiresPaymentStep' => !empty($stage['requiresCustomerPayment']),
                         'transactionCode' => $order['payment_transaction_code'] ?? null,
                         'paidAt' => $order['payment_updated_at'] ?? null,
                         'total' => $order['total'],
+                        'sepayDetected' => $qrInfo['sepayDetected'] ?? false,
+                        'sepayDetectedTx' => $qrInfo['sepayDetectedTx'] ?? null,
+                        'paymentProofs' => $this->formatPublicProofs($order['payment_proofs'] ?? []),
                         'sepay' => $qrInfo,
                     ], JSON_UNESCAPED_UNICODE);
                     return;
@@ -156,7 +164,37 @@ class ApiController
                     }
                     $sessionUserId = isset($_SESSION['customer_user_id']) ? (int)$_SESSION['customer_user_id'] : null;
                     $order = $service->createOrderFromCheckout($payload, $sessionUserId);
+                    if (!empty($order['id'])) {
+                        $recent = is_array($_SESSION['recent_order_codes'] ?? null) ? $_SESSION['recent_order_codes'] : [];
+                        $recent[] = (string)$order['id'];
+                        $_SESSION['recent_order_codes'] = array_values(array_unique(array_slice($recent, -10)));
+                    }
                     echo json_encode(['ok' => true, 'order' => $this->formatPublicOrder($order, $sepay)], JSON_UNESCAPED_UNICODE);
+                    return;
+
+                case 'payment_proof_upload':
+                    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                        $this->jsonError('Phương thức không hợp lệ.', 405);
+                        return;
+                    }
+                    $orderCode = trim((string)($_POST['order_code'] ?? $_POST['order'] ?? ''));
+                    $note = trim((string)($_POST['note'] ?? ''));
+                    $verifyPhone = trim((string)($_POST['verify_phone'] ?? ''));
+                    $sessionUserId = isset($_SESSION['customer_user_id']) ? (int)$_SESSION['customer_user_id'] : null;
+                    $recentCodes = is_array($_SESSION['recent_order_codes'] ?? null) ? $_SESSION['recent_order_codes'] : [];
+                    $updatedOrder = $service->submitPaymentProof(
+                        $orderCode,
+                        $sessionUserId,
+                        $verifyPhone !== '' ? $verifyPhone : null,
+                        $_FILES['bill_image'] ?? [],
+                        $note,
+                        $recentCodes
+                    );
+                    echo json_encode([
+                        'ok' => true,
+                        'message' => 'Đã tải ảnh bill thanh toán thành công! Vui lòng chờ Admin kiểm tra và duyệt xác nhận.',
+                        'order' => $this->formatPublicOrder($updatedOrder, $sepay),
+                    ], JSON_UNESCAPED_UNICODE);
                     return;
 
                 default:
@@ -190,6 +228,7 @@ class ApiController
 
     private function formatPublicOrder(array $order, SepayService $sepay): array
     {
+        $stage = $order['payment_stage'] ?? OrderWorkflow::resolvePaymentStage($order);
         return [
             'id' => $order['id'],
             'customerName' => $order['customer_name'],
@@ -204,6 +243,10 @@ class ApiController
             'total' => $order['total'],
             'paymentMethod' => $order['payment_method'],
             'paymentStatus' => $order['payment_status'],
+            'paymentStage' => $stage['code'],
+            'paymentStageLabel' => $stage['label'],
+            'paymentStageShortLabel' => $stage['shortLabel'],
+            'requiresPaymentStep' => !empty($stage['requiresCustomerPayment']),
             'transactionCode' => $order['payment_transaction_code'] ?? null,
             'paidAt' => $order['payment_updated_at'] ?? null,
             'orderStatus' => $order['order_status'],
@@ -214,6 +257,7 @@ class ApiController
             'deliveredAt' => $order['delivered_at'],
             'customerConfirmedAt' => $order['customer_confirmed_at'],
             'sepay' => $sepay->buildQrData($order),
+            'paymentProofs' => $this->formatPublicProofs($order['payment_proofs'] ?? []),
             'items' => array_map(static fn (array $i): array => [
                 'name' => $i['name'],
                 'sku' => $i['sku'],
@@ -231,6 +275,21 @@ class ApiController
                 'createdAt' => $h['created_at'],
             ], $order['history'] ?? []),
         ];
+    }
+
+    private function formatPublicProofs(array $proofs): array
+    {
+        return array_map(static fn (array $p): array => [
+            'id' => (int)$p['id'],
+            'filePath' => $p['file_path'],
+            'originalName' => $p['original_name'],
+            'note' => $p['note'],
+            'status' => $p['status'],
+            'adminNote' => $p['admin_note'],
+            'reviewedBy' => $p['reviewed_by'],
+            'reviewedAt' => $p['reviewed_at'],
+            'createdAt' => $p['created_at'],
+        ], $proofs);
     }
 
     private function readHeader(string $name): string

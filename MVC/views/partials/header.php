@@ -21,8 +21,8 @@ $activeNav = $activeNav ?? '';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($pageTitle) ?></title>
     <meta name="description" content="<?= htmlspecialchars($pageDesc) ?>">
-    <link rel="stylesheet" href="css/styles.css?v=202611301240">
-    <link rel="stylesheet" href="css/storefront.css?v=202611301240">
+    <link rel="stylesheet" href="css/styles.css?v=202611301530">
+    <link rel="stylesheet" href="css/storefront.css?v=202611301530">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='68' font-size='60' font-family='sans-serif' font-weight='900' fill='%23fff' text-anchor='middle'>V</text></svg>">
     <?= $extraHead ?? '' ?>
 </head>
@@ -33,19 +33,19 @@ $activeNav = $activeNav ?? '';
         <div class="store-container">
             <div class="announcement-inner">
                 <div class="announcement-text">
-                    <span>🔥 Miễn phí vận chuyển cho đơn từ 500K</span>
+                    <span>Miễn phí vận chuyển cho đơn từ 500.000₫</span>
                     <span>|</span>
-                    <span>Nhập mã <span class="announcement-code" onclick="Storefront.copyCoupon('VASTWELCOME')" title="Nhấp để sao chép mã">VASTWELCOME</span> giảm ngay 100K</span>
+                    <span>Mã <span class="announcement-code" onclick="Storefront.copyCoupon('VASTWELCOME')" title="Sao chép mã">VASTWELCOME</span> giảm 100.000₫</span>
                 </div>
                 <div class="announcement-links">
                     <a href="order-tracking.php" class="announcement-link">
                         <span data-icon="truck"></span> Tra cứu đơn hàng
                     </a>
                     <span class="announcement-link">
-                        <span data-icon="phone"></span> Hotline: <?= APP_HOTLINE ?>
+                        <span data-icon="phone"></span> <?= APP_HOTLINE ?>
                     </span>
-                    <a href="admin.php" class="admin-access-badge" title="Chuyển đến Trang Quản Trị Cửa Hàng">
-                        <span data-icon="dashboard"></span> Trang Quản Trị
+                    <a href="admin.php" class="admin-access-badge" title="Quản trị cửa hàng">
+                        <span data-icon="dashboard"></span> Quản trị
                     </a>
                 </div>
             </div>
@@ -69,7 +69,7 @@ $activeNav = $activeNav ?? '';
                 <nav>
                     <ul class="store-nav-menu">
                         <li><a href="index.php" class="nav-link <?= navActive($activeNav, 'home') ?>">Trang chủ</a></li>
-                        <li><a href="products.php" class="nav-link <?= navActive($activeNav, 'products') ?>">Sản phẩm <span class="nav-badge-hot">Hot</span></a></li>
+                        <li><a href="products.php" class="nav-link <?= navActive($activeNav, 'products') ?>">Sản phẩm</a></li>
                         <li><a href="products.php#collections" class="nav-link <?= navActive($activeNav, 'collections') ?>">Bộ sưu tập</a></li>
                         <li><a href="about.php" class="nav-link <?= navActive($activeNav, 'about') ?>">Giới thiệu</a></li>
                         <li><a href="order-tracking.php" class="nav-link <?= navActive($activeNav, 'tracking') ?>">Tra cứu đơn</a></li>
@@ -115,11 +115,7 @@ $activeNav = $activeNav ?? '';
                         <?php endif; ?>
                     </a>
 
-                    <a href="admin.php" class="action-icon-btn" title="Quản trị Shop" style="margin-left: 4px;">
-                        <span data-icon="settings"></span>
-                    </a>
-
-                    <button class="mobile-nav-toggle" onclick="Storefront.openCart()">
+                    <button class="mobile-nav-toggle" onclick="Storefront.openCart()" aria-label="Mở giỏ hàng">
                         <span data-icon="menu"></span>
                     </button>
                 </div>

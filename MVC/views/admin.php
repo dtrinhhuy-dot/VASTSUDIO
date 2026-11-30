@@ -139,13 +139,14 @@ $navSections = [
         'dashboard' => ['label' => 'Tổng quan', 'icon' => 'dashboard', 'badge' => null],
         'products' => ['label' => 'Sản phẩm', 'icon' => 'products', 'badge' => null],
         'orders' => ['label' => 'Đơn hàng', 'icon' => 'orders', 'badge' => ($stats['pending'] ?? 0) > 0 ? (string)$stats['pending'] : null],
+        'payments' => ['label' => 'Thanh toán', 'icon' => 'dollar', 'badge' => ($stats['pending_payment_approvals'] ?? 0) > 0 ? (string)$stats['pending_payment_approvals'] : null],
         'returns' => ['label' => 'Đổi trả & Hoàn tiền', 'icon' => 'rotateCcw', 'badge' => ($stats['pending_returns'] ?? 0) > 0 ? (string)$stats['pending_returns'] : null],
         'collections' => ['label' => 'Bộ sưu tập', 'icon' => 'collections', 'badge' => null],
     ],
     'Khách hàng & Bán hàng' => [
         'customers' => ['label' => 'Khách hàng', 'icon' => 'customers', 'badge' => null],
         'coupons' => ['label' => 'Khuyến mãi', 'icon' => 'coupons', 'badge' => null],
-        'sepay' => ['label' => 'Giao dịch SePay', 'icon' => 'dollar', 'badge' => null],
+        'sepay' => ['label' => 'Giao dịch SePay', 'icon' => 'checkCircle', 'badge' => ($stats['pending_payments_online'] ?? 0) > 0 ? (string)$stats['pending_payments_online'] : null],
     ],
     'Hệ thống' => [
         'emails' => ['label' => 'Nhật ký Email', 'icon' => 'mail', 'badge' => ($stats['failed_emails'] ?? 0) > 0 ? (string)$stats['failed_emails'] : null],
@@ -175,6 +176,7 @@ $hasProductFilters = $productFilters['search'] !== ''
     || $productFilters['stock'] !== 'all'
     || $productFilters['sort'] !== 'newest';
 $hasOrderFilters = $orderFilters['search'] !== '' || $orderFilters['status'] !== 'all';
+$hasPaymentFilters = ($paymentFilters['search'] ?? '') !== '' || ($paymentFilters['status'] ?? 'all') !== 'all';
 $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tier'] !== 'all';
 ?>
 <!DOCTYPE html>
@@ -183,7 +185,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= $e($pageTitle) ?> — VAST STUDIO</title>
-    <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="css/styles.css?v=202611301530">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='68' font-size='60' font-family='sans-serif' font-weight='900' fill='%23fff' text-anchor='middle'>V</text></svg>">
     <style>
         .nav-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
@@ -203,9 +205,9 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
         .admin-inline{display:inline-flex;align-items:center;gap:8px}
         .admin-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
         .admin-muted{color:var(--text-muted)}
-        .mono-id{display:inline-block;padding:3px 8px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border-color);color:var(--text-primary);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.78rem;font-weight:700;letter-spacing:.02em;text-decoration:none}
+        .mono-id{display:inline-block;padding:3px 8px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border-color);color:var(--text-primary);font-family:var(--font-mono,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);font-variant-numeric:tabular-nums;font-size:.78rem;font-weight:600;text-decoration:none}
         a.mono-id:hover{border-color:var(--border-focus)}
-        .coupon-code-chip{display:inline-flex;align-items:center;padding:4px 10px;border-radius:var(--radius-sm);background:var(--status-info-bg);color:var(--status-info-text);border:1px dashed color-mix(in srgb,var(--status-info-text) 40%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.84rem;font-weight:800;letter-spacing:.04em}
+        .coupon-code-chip{display:inline-flex;align-items:center;padding:4px 10px;border-radius:var(--radius-sm);background:var(--bg-subtle);color:var(--text-primary);border:1px dashed var(--border-strong);font-family:var(--font-mono,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);font-variant-numeric:tabular-nums;font-size:.82rem;font-weight:600}
         .admin-filters{display:grid;grid-template-columns:minmax(220px,1.6fr) repeat(3,minmax(150px,1fr)) auto;gap:12px;align-items:end}
         .admin-filters--simple{grid-template-columns:minmax(240px,1.8fr) minmax(180px,1fr) auto}
         .admin-filters--search{grid-template-columns:minmax(260px,1fr) auto}
@@ -221,22 +223,23 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
         .admin-select-sm option{background:var(--bg-surface);color:var(--text-primary)}
         .admin-select-sm:focus{border-color:var(--border-focus)}
         .admin-chart-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border-subtle);font-size:.82rem;color:var(--text-secondary)}
-        .admin-chart-summary strong{color:var(--text-primary);font-family:var(--font-heading);font-size:.98rem}
+        .admin-chart-summary strong{color:var(--text-primary);font-family:var(--font-heading);font-size:.98rem;font-weight:600;font-variant-numeric:tabular-nums}
         .admin-chart-empty{margin-bottom:14px;padding:12px 14px;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px dashed var(--border-color);color:var(--text-secondary);font-size:.82rem}
         .admin-chart-wrap{overflow-x:auto;padding-bottom:4px}
         .admin-chart{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(44px,1fr);align-items:end;gap:10px;min-width:460px;padding-top:26px}
         .admin-chart--30{grid-auto-columns:minmax(38px,1fr);min-width:960px;gap:6px}
         .admin-chart-column{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
-        .admin-chart-value{font-size:.7rem;font-weight:700;color:var(--text-secondary);white-space:nowrap}
-        .admin-chart-track{width:100%;max-width:34px;height:150px;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--border-color);background-image:repeating-linear-gradient(to top,transparent,transparent 36px,var(--border-subtle) 36px,var(--border-subtle) 37px);border-radius:4px 4px 0 0}
-        .admin-chart-bar{display:block;width:100%;border-radius:6px 6px 0 0;background:linear-gradient(180deg,#3b82f6 0%,rgba(37,99,235,.45) 100%);transition:opacity .2s ease}
-        .admin-chart-bar:hover{opacity:.85}
+        .admin-chart-value{font-size:.7rem;font-weight:500;font-variant-numeric:tabular-nums;color:var(--text-secondary);white-space:nowrap}
+        .admin-chart-track{width:100%;max-width:30px;height:150px;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--border-color);background-image:repeating-linear-gradient(to top,transparent,transparent 36px,var(--border-subtle) 36px,var(--border-subtle) 37px);border-radius:3px 3px 0 0}
+        .admin-chart-bar{display:block;width:100%;border-radius:3px 3px 0 0;background:color-mix(in srgb,var(--text-secondary) 45%,transparent);transition:opacity .15s ease}
+        .admin-chart-bar.is-peak{background:var(--brand-gold)}
+        .admin-chart-bar:hover{opacity:.88}
         .admin-chart-bar--empty{height:2px;background:var(--border-color);opacity:.55;border-radius:2px}
-        .admin-chart-label{font-size:.72rem;color:var(--text-muted);font-weight:500;white-space:nowrap}
+        .admin-chart-label{font-size:.72rem;color:var(--text-muted);font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
         .thumb-placeholder{width:46px;height:46px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border-color);color:var(--text-muted);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
-        .collection-banner-placeholder{height:180px;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:linear-gradient(135deg,#18181b 0%,#27272a 100%);color:#e4e4e7;text-align:center;padding:20px}
-        .collection-banner-placeholder span{font-size:.7rem;letter-spacing:.14em;text-transform:uppercase;color:#a1a1aa;font-weight:700}
-        .collection-banner-placeholder strong{font-family:var(--font-heading);font-size:1.1rem}
+        .collection-banner-placeholder{height:180px;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:var(--bg-subtle);border-bottom:1px solid var(--border-color);color:var(--text-primary);text-align:center;padding:20px}
+        .collection-banner-placeholder span{font-size:.75rem;color:var(--text-muted);font-weight:500}
+        .collection-banner-placeholder strong{font-family:var(--font-heading);font-size:1.05rem;font-weight:500}
         .panel-disclosure{overflow:hidden;border:1px solid var(--border-color);border-radius:var(--radius-lg);background:var(--bg-surface);box-shadow:var(--shadow-sm)}
         .panel-disclosure>summary{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 22px;cursor:pointer;list-style:none;transition:background .2s ease}
         .panel-disclosure>summary::-webkit-details-marker{display:none}
@@ -253,8 +256,8 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
         .panel-disclosure[open] .panel-disclosure-chevron:after{content:"−"}
         .panel-disclosure-body{padding:22px}
         .product-editor-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:8px}
-        .product-editor-eyebrow{margin-bottom:4px;color:var(--text-muted);font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
-        .product-editor-heading h2{margin:0;color:var(--text-primary);font-size:1.2rem;font-family:var(--font-heading)}
+        .product-editor-eyebrow{margin-bottom:4px;color:var(--text-muted);font-size:.75rem;font-weight:500}
+        .product-editor-heading h2{margin:0;color:var(--text-primary);font-size:1.15rem;font-weight:500;font-family:var(--font-heading)}
         .product-editor-heading p:last-child{margin-top:4px;color:var(--text-secondary);font-size:.82rem}
         .product-editor-section{display:grid;grid-template-columns:minmax(180px,.68fr) minmax(0,2fr);gap:22px;padding:20px 0;border-top:1px solid var(--border-color)}
         .product-section-intro{display:flex;align-items:flex-start;gap:12px}
@@ -279,12 +282,12 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
         .delete-confirm[open] .delete-confirm-label-open{display:inline}
         .usage-meter{display:grid;gap:5px;min-width:110px}
         .usage-meter-track{height:6px;border-radius:999px;background:var(--bg-subtle);border:1px solid var(--border-color);overflow:hidden}
-        .usage-meter-fill{height:100%;border-radius:999px;background:#3b82f6}
+        .usage-meter-fill{height:100%;border-radius:999px;background:var(--brand-gold)}
         .empty-state{padding:44px 24px;text-align:center;color:var(--text-muted);display:grid;justify-items:center;gap:10px}
         .empty-state p{font-size:.9rem;color:var(--text-secondary)}
         .order-detail-banner{border-color:color-mix(in srgb,var(--border-focus) 30%,var(--border-color))}
         .order-detail-kicker{font-size:.74rem;color:var(--text-muted);margin-top:2px}
-        .order-detail-cell-label{display:block;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);margin-bottom:6px}
+        .order-detail-cell-label{display:block;font-size:.75rem;font-weight:500;color:var(--text-muted);margin-bottom:6px}
         .order-detail-note{margin-top:8px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--status-warning-bg);color:var(--status-warning-text);font-size:.78rem;line-height:1.45}
         .admin-alert--warning{background:var(--status-warning-bg);color:var(--status-warning-text);border-color:color-mix(in srgb,var(--status-warning-text) 28%,transparent)}
         .admin-alert--info{background:var(--status-info-bg);color:var(--status-info-text);border-color:color-mix(in srgb,var(--status-info-text) 28%,transparent)}
@@ -292,15 +295,15 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
         .order-workflow-box{padding:14px 16px;border:1px solid var(--border-color);border-radius:var(--radius-md);background:var(--bg-subtle);display:grid;gap:6px;align-content:start}
         .order-timeline{display:grid;gap:10px;padding-left:16px;border-left:2px solid var(--border-color);margin-top:10px}
         .order-timeline-item{position:relative;display:grid;gap:2px}
-        .order-timeline-dot{position:absolute;left:-21px;top:5px;width:8px;height:8px;border-radius:50%;background:#3b82f6}
+        .order-timeline-dot{position:absolute;left:-21px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--brand-gold)}
         .return-thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
         .return-thumbs a{display:block;width:96px;height:96px;border-radius:8px;overflow:hidden;border:1px solid var(--border-color)}
         .return-thumbs img{width:100%;height:100%;object-fit:cover;display:block}
         .notif-strip{display:grid;gap:8px}
         .notif-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:var(--radius-md);border:1px solid var(--border-color);background:var(--bg-subtle)}
         .notif-row.is-unread{border-color:color-mix(in srgb,var(--status-warning-text) 45%,transparent);background:color-mix(in srgb,var(--status-warning-bg) 45%,var(--bg-surface))}
-        .btn-success-sm{padding:6px 12px;font-size:.78rem;border-radius:var(--radius-sm);border:none;background:#10b981;color:#fff;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
-        .btn-danger-sm{padding:6px 12px;font-size:.78rem;border-radius:var(--radius-sm);border:none;background:#ef4444;color:#fff;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+        .btn-success-sm{padding:6px 12px;font-size:.78rem;border-radius:var(--radius-sm);border:none;background:#16a34a;color:#fff;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+        .btn-danger-sm{padding:6px 12px;font-size:.78rem;border-radius:var(--radius-sm);border:none;background:#dc2626;color:#fff;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
         @media(max-width:960px){.order-workflow-grid{grid-template-columns:1fr}}
         .settings-submit-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:20px;padding:18px 22px;background:var(--bg-surface);border:1px solid var(--border-color);border-radius:var(--radius-lg);box-shadow:var(--shadow-sm)}
         .form-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -444,7 +447,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                 <?php if ($tab === 'dashboard'): ?>
                     <?php
                     $unreadAdminNotifs = array_filter($adminNotifications ?? [], static fn (array $n): bool => empty($n['is_read']));
-                    if (($stats['pending_cancels'] ?? 0) > 0 || ($stats['pending_returns'] ?? 0) > 0 || ($stats['failed_emails'] ?? 0) > 0 || $unreadAdminNotifs): ?>
+                    if (($stats['pending_payment_approvals'] ?? 0) > 0 || ($stats['pending_cancels'] ?? 0) > 0 || ($stats['pending_returns'] ?? 0) > 0 || ($stats['failed_emails'] ?? 0) > 0 || $unreadAdminNotifs): ?>
                         <section class="card">
                             <div class="card-header">
                                 <div class="admin-inline">
@@ -455,6 +458,9 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                     </div>
                                 </div>
                                 <div class="admin-actions">
+                                    <?php if (($stats['pending_payment_approvals'] ?? 0) > 0): ?>
+                                        <a class="badge badge-warning" style="text-decoration:none" href="admin.php?tab=payments&amp;pay_status=awaiting_approval"><?= $e($stats['pending_payment_approvals']) ?> thanh toán chờ duyệt</a>
+                                    <?php endif; ?>
                                     <?php if (($stats['pending_cancels'] ?? 0) > 0): ?>
                                         <a class="badge badge-danger" style="text-decoration:none" href="admin.php?tab=orders&amp;status=cancel_requested"><?= $e($stats['pending_cancels']) ?> yêu cầu hủy</a>
                                     <?php endif; ?>
@@ -498,7 +504,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                         <div class="stat-card">
                             <div class="stat-header">
                                 <span class="stat-title">Doanh thu thực tế tháng này</span>
-                                <div class="stat-icon-wrap" style="color: var(--status-success-text); background: var(--status-success-bg);">
+                                <div class="stat-icon-wrap" style="color: var(--text-secondary); background: var(--bg-subtle); border: 1px solid var(--border-color);">
                                     <?= $icon('dollar', 18) ?>
                                 </div>
                             </div>
@@ -511,7 +517,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                         <div class="stat-card">
                             <div class="stat-header">
                                 <span class="stat-title">Tổng đơn hàng</span>
-                                <div class="stat-icon-wrap" style="color: var(--status-info-text); background: var(--status-info-bg);">
+                                <div class="stat-icon-wrap" style="color: var(--text-secondary); background: var(--bg-subtle); border: 1px solid var(--border-color);">
                                     <?= $icon('orders', 18) ?>
                                 </div>
                             </div>
@@ -526,7 +532,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                         <div class="stat-card">
                             <div class="stat-header">
                                 <span class="stat-title">Sản phẩm trong kho</span>
-                                <div class="stat-icon-wrap" style="color: var(--status-warning-text); background: var(--status-warning-bg);">
+                                <div class="stat-icon-wrap" style="color: var(--text-secondary); background: var(--bg-subtle); border: 1px solid var(--border-color);">
                                     <?= $icon('products', 18) ?>
                                 </div>
                             </div>
@@ -541,7 +547,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                         <div class="stat-card">
                             <div class="stat-header">
                                 <span class="stat-title">Khách hàng</span>
-                                <div class="stat-icon-wrap" style="color: var(--status-purple-text); background: var(--status-purple-bg);">
+                                <div class="stat-icon-wrap" style="color: var(--text-secondary); background: var(--bg-subtle); border: 1px solid var(--border-color);">
                                     <?= $icon('customers', 18) ?>
                                 </div>
                             </div>
@@ -581,11 +587,12 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                         <?php foreach ($revenueHistory as $point):
                                             $hasVal = (float)$point['value'] > 0;
                                             $barHeight = $maxRevenue > 0 && $hasVal ? max(4, (int)round($point['value'] / $maxRevenue * 100)) : 0;
+                                            $isPeak = $hasVal && $maxRevenue > 0 && (float)$point['value'] >= (float)$maxRevenue;
                                         ?>
                                             <div class="admin-chart-column" title="<?= $e($point['label']) ?>: <?= $e($money($point['value'])) ?>">
                                                 <span class="admin-chart-value"><?= $e($shortMoney($point['value'])) ?></span>
                                                 <div class="admin-chart-track">
-                                                    <i class="admin-chart-bar <?= $hasVal ? '' : 'admin-chart-bar--empty' ?>" style="height:<?= $hasVal ? $barHeight . '%' : '2px' ?>"></i>
+                                                    <i class="admin-chart-bar <?= $hasVal ? ($isPeak ? 'is-peak' : '') : 'admin-chart-bar--empty' ?>" style="height:<?= $hasVal ? $barHeight . '%' : '2px' ?>"></i>
                                                 </div>
                                                 <small class="admin-chart-label"><?= $e($point['label']) ?></small>
                                             </div>
@@ -999,7 +1006,9 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                     <?php if ($selectedOrder):
                         $selStatus = (string)$selectedOrder['order_status'];
                         $selMeta = $statusMeta[$selStatus] ?? ['label' => $selStatus, 'badge' => 'badge-neutral', 'icon' => 'clock'];
-                        $selPayLabel = $paymentLabels[$selectedOrder['payment_status']] ?? $selectedOrder['payment_status'];
+                        $selPayStage = $selectedOrder['payment_stage'] ?? OrderWorkflow::resolvePaymentStage($selectedOrder);
+                        $selPayLabel = $selPayStage['label'] ?? ($paymentLabels[$selectedOrder['payment_status']] ?? $selectedOrder['payment_status']);
+                        $selPayBadge = $selPayStage['badge'] ?? $paymentBadgeClass($selectedOrder['payment_status']);
                         $nextStep = OrderWorkflow::nextAdminFulfillmentStep($selStatus);
                         $canAdminCancel = OrderWorkflow::canAdminDirectCancel($selStatus);
                         $latestCancelReq = $selectedOrder['cancel_requests'][0] ?? null;
@@ -1032,7 +1041,8 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                         <span class="order-detail-cell-label">Thông tin đơn hàng &amp; thanh toán</span>
                                         <div style="font-size:.83rem"><strong>Mã đơn:</strong> <span class="mono-id"><?= $e($selectedOrder['id']) ?></span></div>
                                         <div style="font-size:.83rem"><strong>Phương thức:</strong> <?= $e($selectedOrder['payment_method'] ?: '—') ?></div>
-                                        <div style="font-size:.83rem"><strong>TT thanh toán:</strong> <span class="badge <?= $paymentBadgeClass($selectedOrder['payment_status']) ?>"><?= $e($selPayLabel) ?></span></div>
+                                        <div style="font-size:.83rem"><strong>TT thanh toán:</strong> <span class="badge <?= $e($selPayBadge) ?>"><?= $e($selPayLabel) ?></span></div>
+                                        <div style="font-size:.78rem"><a href="admin.php?tab=payments&amp;pay_search=<?= rawurlencode($selectedOrder['id']) ?>" style="text-decoration:underline;font-weight:600">Mở trong mục Quản lý Thanh toán →</a></div>
                                         <?php if (!empty($selectedOrder['payment_transaction_code'])): ?>
                                             <div style="font-size:.83rem"><strong>Mã GD SePay / NH:</strong> <span class="mono-id"><?= $e($selectedOrder['payment_transaction_code']) ?></span></div>
                                         <?php endif; ?>
@@ -1041,12 +1051,12 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                         <?php if ((float)($selectedOrder['refunded_amount'] ?? 0) > 0): ?>
                                             <div style="font-size:.83rem;color:var(--status-danger-text)"><strong>Đã hoàn tiền:</strong> <?= $money($selectedOrder['refunded_amount']) ?></div>
                                         <?php endif; ?>
-                                        <?php if ($selectedOrder['payment_status'] === 'pending' && $selStatus !== 'cancelled'): ?>
-                                            <form method="post" style="margin-top:8px" onsubmit="return confirm('Giả lập Webhook SePay xác nhận đã thu đủ <?= $e($money($selectedOrder['total'])) ?> cho đơn #<?= $e($selectedOrder['id']) ?>?')">
+                                        <?php if ($selectedOrder['payment_status'] === 'pending' && $selStatus !== 'cancelled' && !empty($sepayConfig['isDemoAccount'])): ?>
+                                            <form method="post" style="margin-top:8px" onsubmit="return confirm('Giả lập Webhook SePay ghi nhận giao dịch thử cho đơn #<?= $e($selectedOrder['id']) ?>?')">
                                                 <?= $formAction('sepay_simulate') ?>
                                                 <input type="hidden" name="order_code" value="<?= $e($selectedOrder['id']) ?>">
                                                 <input type="hidden" name="return_tab" value="orders">
-                                                <button class="btn-success-sm" type="submit"><?= $icon('checkCircle', 14) ?> Test SePay xác nhận đã thu tiền</button>
+                                                <button class="btn-secondary btn-xs" type="submit"><?= $icon('checkCircle', 14) ?> Test giả lập SePay nhận tiền</button>
                                             </form>
                                         <?php endif; ?>
                                     </div>
@@ -1064,8 +1074,13 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
 
                                     <div class="order-workflow-box">
                                         <span class="order-detail-cell-label">Điều khiển trạng thái (Từng bước)</span>
+                                        <?php if ($selStatus === 'pending' && ($selectedOrder['payment_status'] ?? 'pending') === 'pending' && !empty($selPayStage['isOnline'])): ?>
+                                            <div class="admin-alert admin-alert--warning" style="padding:10px 12px;font-size:.78rem">
+                                                Đơn thanh toán Online đang ở trạng thái <strong><?= $e($selPayStage['shortLabel']) ?></strong>. Khuyến nghị dùng nút <strong>Duyệt xác nhận đã thanh toán</strong> ở khung đối soát bên dưới (sẽ tự động chuyển đơn sang Đã xác nhận).
+                                            </div>
+                                        <?php endif; ?>
                                         <?php if ($nextStep !== null): ?>
-                                            <form method="post" style="display:grid;gap:8px">
+                                            <form method="post" style="display:grid;gap:8px" <?= ($selStatus === 'pending' && ($selectedOrder['payment_status'] ?? 'pending') === 'pending' && !empty($selPayStage['isOnline'])) ? 'onsubmit="return confirm(\'Đơn thanh toán Online này CHƯA được duyệt thanh toán. Bạn vẫn muốn xác nhận đơn trước?\')"' : '' ?>>
                                                 <?= $formAction('order_advance') ?>
                                                 <input type="hidden" name="id" value="<?= $e($selectedOrder['id']) ?>">
                                                 <input type="hidden" name="target_status" value="<?= $e($nextStep) ?>">
@@ -1110,10 +1125,110 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                     </div>
                                 </div>
 
+                                <?php
+                                $selProofs = $selectedOrder['payment_proofs'] ?? [];
+                                $selSepayTxs = $selectedOrder['sepay_transactions'] ?? [];
+                                $selIsOnlinePay = stripos((string)($selectedOrder['payment_method'] ?? ''), 'cod') === false;
+                                if ($selIsOnlinePay || $selProofs || $selSepayTxs):
+                                    $latestMatchedSepay = null;
+                                    foreach ($selSepayTxs as $stRow) {
+                                        if (in_array((string)($stRow['match_status'] ?? ''), ['matched', 'overpaid'], true)) {
+                                            $latestMatchedSepay = $stRow;
+                                            break;
+                                        }
+                                    }
+                                ?>
+                                    <div class="order-workflow-box" style="margin-bottom:20px;display:grid;gap:12px">
+                                        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                                            <div>
+                                                <span class="order-detail-cell-label">Đối soát SePay &amp; Duyệt Bill Chuyển Khoản (Chống tranh chấp)</span>
+                                                <div style="font-size:.82rem;color:var(--text-secondary);margin-top:4px">
+                                                    <?php if ($selectedOrder['payment_status'] === 'paid'): ?>
+                                                        <span class="badge badge-success">Admin đã duyệt xác nhận thanh toán</span>
+                                                        <?php if (!empty($selectedOrder['payment_transaction_code'])): ?>
+                                                            · Mã GD: <span class="mono-id"><?= $e($selectedOrder['payment_transaction_code']) ?></span>
+                                                        <?php endif; ?>
+                                                    <?php elseif ($latestMatchedSepay): ?>
+                                                        <span class="badge badge-info">SePay đã ghi nhận +<?= $e($money($latestMatchedSepay['transfer_amount'])) ?></span>
+                                                        · Cổng: <strong><?= $e($latestMatchedSepay['gateway']) ?></strong>
+                                                        · Mã GD: <span class="mono-id"><?= $e($latestMatchedSepay['reference_code'] ?: ('#' . $latestMatchedSepay['sepay_id'])) ?></span>
+                                                        — <strong>Đang chờ Admin duyệt xác nhận</strong>
+                                                    <?php else: ?>
+                                                        <span class="badge badge-warning">Chờ Admin đối soát &amp; xác nhận thanh toán</span>
+                                                        · Chưa thấy giao dịch khớp trên SePay API/Webhook.
+                                                    <?php endif; ?>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <?php if ($selProofs): ?>
+                                            <div style="display:grid;gap:8px">
+                                                <strong style="font-size:.83rem">Ảnh bill khách hàng đã tải lên (<?= $e(count($selProofs)) ?>):</strong>
+                                                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px">
+                                                    <?php foreach ($selProofs as $pf):
+                                                        $pfStatus = (string)($pf['status'] ?? 'pending_review');
+                                                        $pfBadge = $pfStatus === 'approved' ? ['Đã duyệt', 'badge-success'] : ($pfStatus === 'rejected' ? ['Từ chối', 'badge-danger'] : ['Chờ duyệt', 'badge-warning']);
+                                                    ?>
+                                                        <div style="border:1px solid var(--border-color);border-radius:8px;padding:10px;background:var(--bg-subtle);display:flex;gap:10px;align-items:flex-start">
+                                                            <a href="<?= $e($pf['file_path']) ?>" target="_blank" rel="noopener" title="Bấm xem ảnh gốc kích thước đầy đủ">
+                                                                <img src="<?= $e($pf['file_path']) ?>" alt="Bill <?= $e($selectedOrder['id']) ?>" style="width:72px;height:86px;object-fit:cover;border-radius:6px;border:1px solid var(--border-color)">
+                                                            </a>
+                                                            <div style="flex:1;min-width:0;font-size:.78rem;display:grid;gap:4px">
+                                                                <div><span class="badge <?= $pfBadge[1] ?>"><?= $e($pfBadge[0]) ?></span></div>
+                                                                <div class="admin-muted">Gửi lúc: <?= $e($formatDateTime($pf['created_at'])) ?></div>
+                                                                <?php if (!empty($pf['note'])): ?>
+                                                                    <div><strong>Khách ghi chú:</strong> <?= $e($pf['note']) ?></div>
+                                                                <?php endif; ?>
+                                                                <?php if (!empty($pf['admin_note'])): ?>
+                                                                    <div style="color:<?= $pfStatus === 'rejected' ? 'var(--status-danger-text)' : 'var(--status-success-text)' ?>">
+                                                                        <strong>Admin:</strong> <?= $e($pf['admin_note']) ?>
+                                                                    </div>
+                                                                <?php endif; ?>
+                                                                <a href="<?= $e($pf['file_path']) ?>" target="_blank" rel="noopener" style="text-decoration:underline;font-weight:600">Mở ảnh lớn →</a>
+                                                            </div>
+                                                        </div>
+                                                    <?php endforeach; ?>
+                                                </div>
+                                            </div>
+                                        <?php else: ?>
+                                            <div class="admin-muted" style="font-size:.82rem">Khách hàng chưa tải ảnh bill chuyển khoản lên cho đơn này.</div>
+                                        <?php endif; ?>
+
+                                        <?php if ($selectedOrder['payment_status'] === 'pending' && $selStatus !== 'cancelled'): ?>
+                                            <div class="form-grid-2" style="padding-top:6px;border-top:1px dashed var(--border-color)">
+                                                <form method="post" style="display:grid;gap:8px" onsubmit="return confirm('Xác nhận ĐÃ NHẬN ĐỦ TIỀN <?= $e($money($selectedOrder['total'])) ?> cho đơn #<?= $e($selectedOrder['id']) ?>?')">
+                                                    <?= $formAction('admin_approve_qr_payment') ?>
+                                                    <input type="hidden" name="order_code" value="<?= $e($selectedOrder['id']) ?>">
+                                                    <input type="hidden" name="return_tab" value="orders">
+                                                    <label class="admin-field">
+                                                        <span>Ghi chú duyệt thanh toán (tùy chọn)</span>
+                                                        <input name="note" placeholder="VD: Đã kiểm tra bill &amp; biến động số dư MBBank...">
+                                                    </label>
+                                                    <button class="btn-success-sm" type="submit">
+                                                        <?= $icon('checkCircle', 14) ?>
+                                                        <span>Duyệt xác nhận đã thanh toán<?= $selStatus === 'pending' ? ' &amp; Xác nhận đơn' : '' ?></span>
+                                                    </button>
+                                                </form>
+
+                                                <form method="post" style="display:grid;gap:8px" onsubmit="return confirm('Từ chối bill thanh toán đơn #<?= $e($selectedOrder['id']) ?> và yêu cầu khách gửi lại?')">
+                                                    <?= $formAction('admin_reject_qr_payment') ?>
+                                                    <input type="hidden" name="order_code" value="<?= $e($selectedOrder['id']) ?>">
+                                                    <input type="hidden" name="return_tab" value="orders">
+                                                    <label class="admin-field">
+                                                        <span>Lý do từ chối bill / chưa xác nhận *</span>
+                                                        <input name="reason" required minlength="3" placeholder="VD: Ảnh bill bị mờ, chưa thấy tiền về STK...">
+                                                    </label>
+                                                    <button class="btn-danger-sm" type="submit">Từ chối bill / Yêu cầu khách tải lại</button>
+                                                </form>
+                                            </div>
+                                        <?php endif; ?>
+                                    </div>
+                                <?php endif; ?>
+
                                 <?php if ($selStatus === 'cancel_requested'): ?>
                                     <div class="admin-alert admin-alert--warning" style="display:grid;gap:12px;margin-bottom:20px;align-items:stretch">
                                         <div>
-                                            <strong>Khách hàng đã gửi Yêu cầu hủy đơn hàng đã xác nhận!</strong>
+                                            <strong>Khách hàng đã gửi yêu cầu hủy đơn hàng</strong>
                                             <?php if ($latestCancelReq): ?>
                                                 <div style="margin-top:4px;font-size:.84rem">
                                                     <strong>Lý do của khách:</strong> <?= $e($latestCancelReq['reason']) ?>
@@ -1313,7 +1428,10 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                     </thead>
                                     <tbody>
                                         <?php foreach ($orders as $order):
-                                            $payLabel = $paymentLabels[$order['payment_status']] ?? $order['payment_status'];
+                                            $rowPayStage = $order['payment_stage'] ?? OrderWorkflow::resolvePaymentStage($order);
+                                            $payLabel = $rowPayStage['shortLabel'] ?? ($paymentLabels[$order['payment_status']] ?? $order['payment_status']);
+                                            $payBadge = $rowPayStage['badge'] ?? $paymentBadgeClass($order['payment_status']);
+                                            $rowProofsCount = count($order['payment_proofs'] ?? []);
                                             $rowMeta = $statusMeta[$order['order_status']] ?? ['label' => $order['order_status'], 'badge' => 'badge-neutral', 'icon' => 'clock'];
                                             $rowNext = OrderWorkflow::nextAdminFulfillmentStep((string)$order['order_status']);
                                             $isSelected = $selectedOrder && $selectedOrder['id'] === $order['id'];
@@ -1330,7 +1448,10 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                                 <td><span class="price-display"><?= $money($order['total']) ?></span></td>
                                                 <td>
                                                     <div style="font-size:.8rem;color:var(--text-primary);margin-bottom:4px"><?= $e($order['payment_method'] ?? '—') ?></div>
-                                                    <span class="badge <?= $paymentBadgeClass($order['payment_status']) ?>"><?= $e($payLabel) ?></span>
+                                                    <span class="badge <?= $e($payBadge) ?>"><?= $e($payLabel) ?></span>
+                                                    <?php if ($rowProofsCount > 0): ?>
+                                                        <div style="font-size:.72rem;color:var(--text-muted);margin-top:3px"><?= $e($rowProofsCount) ?> ảnh bill</div>
+                                                    <?php endif; ?>
                                                 </td>
                                                 <td>
                                                     <div class="admin-actions">
@@ -1360,6 +1481,239 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                 </table>
                             </div>
                         <?php endif; ?>
+                    </section>
+
+                <?php elseif ($tab === 'payments'): ?>
+                    <?php
+                    $payCounts = $paymentSummary['counts'] ?? [];
+                    $payAmounts = $paymentSummary['amounts'] ?? [];
+                    $payStageFilters = OrderWorkflow::paymentStageOptions();
+                    $curPayStatus = (string)($paymentFilters['status'] ?? 'all');
+                    ?>
+                    <section class="stats-grid">
+                        <a class="stat-card" href="admin.php?tab=payments&amp;pay_status=awaiting_approval" style="text-decoration:none;color:inherit">
+                            <div class="stat-header">
+                                <span class="stat-title">Cần Admin duyệt (Có bill / SePay)</span>
+                                <div class="stat-icon-wrap" style="color: var(--text-secondary); background: var(--bg-subtle); border: 1px solid var(--border-color);">
+                                    <?= $icon('alert', 18) ?>
+                                </div>
+                            </div>
+                            <div class="stat-value"><?= $e($payCounts['awaiting_approval'] ?? 0) ?> đơn</div>
+                            <div class="stat-footer">
+                                <span class="admin-muted">Tổng giá trị: <strong><?= $money($payAmounts['awaiting_approval_total'] ?? 0) ?></strong></span>
+                            </div>
+                        </a>
+
+                        <a class="stat-card" href="admin.php?tab=payments&amp;pay_status=awaiting_payment" style="text-decoration:none;color:inherit">
+                            <div class="stat-header">
+                                <span class="stat-title">Chờ khách thanh toán QR</span>
+                                <div class="stat-icon-wrap" style="color: var(--text-secondary); background: var(--bg-subtle); border: 1px solid var(--border-color);">
+                                    <?= $icon('clock', 18) ?>
+                                </div>
+                            </div>
+                            <div class="stat-value"><?= $e($payCounts['awaiting_payment'] ?? 0) ?> đơn</div>
+                            <div class="stat-footer">
+                                <span class="admin-muted">Tổng giá trị: <strong><?= $money($payAmounts['awaiting_payment_total'] ?? 0) ?></strong></span>
+                            </div>
+                        </a>
+
+                        <a class="stat-card" href="admin.php?tab=payments&amp;pay_status=paid" style="text-decoration:none;color:inherit">
+                            <div class="stat-header">
+                                <span class="stat-title">Đã thanh toán xác nhận</span>
+                                <div class="stat-icon-wrap" style="color: var(--text-secondary); background: var(--bg-subtle); border: 1px solid var(--border-color);">
+                                    <?= $icon('checkCircle', 18) ?>
+                                </div>
+                            </div>
+                            <div class="stat-value"><?= $money($payAmounts['paid_total'] ?? 0) ?></div>
+                            <div class="stat-footer">
+                                <span class="badge badge-success"><?= $e($payCounts['paid'] ?? 0) ?> đơn đã thu</span>
+                            </div>
+                        </a>
+
+                        <a class="stat-card" href="admin.php?tab=payments&amp;pay_status=cod_pending" style="text-decoration:none;color:inherit">
+                            <div class="stat-header">
+                                <span class="stat-title">COD chờ thu / Hoàn tiền</span>
+                                <div class="stat-icon-wrap" style="color: var(--text-secondary); background: var(--bg-subtle);">
+                                    <?= $icon('dollar', 18) ?>
+                                </div>
+                            </div>
+                            <div class="stat-value"><?= $e($payCounts['cod_pending'] ?? 0) ?> đơn COD</div>
+                            <div class="stat-footer">
+                                <span class="admin-muted">Đã hoàn tiền: <?= $e($payCounts['refunded'] ?? 0) ?> đơn (<?= $money($payAmounts['refunded_total'] ?? 0) ?>)</span>
+                            </div>
+                        </a>
+                    </section>
+
+                    <section class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2 class="card-title">Quản lý Thanh toán &amp; Duyệt Bill (Đồng bộ Bước 3 Khách hàng)</h2>
+                                <p class="card-subtitle">Theo dõi trạng thái thanh toán của từng đơn hàng, đối soát SePay &amp; ảnh bill khách gửi để duyệt xác nhận trước khi giao</p>
+                            </div>
+                            <div class="admin-actions">
+                                <?php if (!empty($sepayConfig['apiToken'])): ?>
+                                    <form method="post" style="display:inline-flex">
+                                        <?= $formAction('sepay_sync_now') ?>
+                                        <input type="hidden" name="return_tab" value="payments">
+                                        <button class="btn-success-sm" type="submit">Đồng bộ SePay ngay</button>
+                                    </form>
+                                <?php endif; ?>
+                                <a class="btn-secondary btn-sm" href="admin.php?tab=sepay">Lịch sử Webhook SePay →</a>
+                            </div>
+                        </div>
+                        <div class="card-body" style="display:grid;gap:16px">
+                            <nav class="filter-pills" aria-label="Lọc trạng thái thanh toán">
+                                <?php foreach ($payStageFilters as $pk => $pl): ?>
+                                    <a class="filter-pill <?= $curPayStatus === $pk ? 'active' : '' ?>" href="admin.php?tab=payments&amp;pay_status=<?= $e($pk) ?><?= ($paymentFilters['search'] ?? '') !== '' ? '&amp;pay_search=' . rawurlencode($paymentFilters['search']) : '' ?>">
+                                        <span><?= $e($pl) ?></span>
+                                        <span class="badge badge-neutral" style="padding:1px 7px;font-size:.7rem"><?= $e($payCounts[$pk] ?? 0) ?></span>
+                                    </a>
+                                <?php endforeach; ?>
+                            </nav>
+
+                            <form method="get" class="admin-filters admin-filters--search">
+                                <input type="hidden" name="tab" value="payments">
+                                <input type="hidden" name="pay_status" value="<?= $e($curPayStatus) ?>">
+                                <label class="admin-field">
+                                    <span>Tìm kiếm giao dịch thanh toán</span>
+                                    <input name="pay_search" value="<?= $e($paymentFilters['search'] ?? '') ?>" placeholder="Nhập mã đơn (VAST-...), tên khách, SĐT hoặc mã giao dịch...">
+                                </label>
+                                <div class="admin-filter-actions">
+                                    <button class="btn-primary" type="submit">
+                                        <?= $icon('search', 15) ?>
+                                        <span>Tìm kiếm</span>
+                                    </button>
+                                    <?php if ($hasPaymentFilters): ?>
+                                        <a class="btn-secondary" href="admin.php?tab=payments">Đặt lại</a>
+                                    <?php endif; ?>
+                                </div>
+                            </form>
+
+                            <?php if (empty($paymentRecords)): ?>
+                                <div class="empty-state">
+                                    <?= $icon('dollar', 30) ?>
+                                    <p>Không có bản ghi thanh toán nào khớp bộ lọc hiện tại.</p>
+                                    <?php if ($hasPaymentFilters): ?>
+                                        <a class="btn-secondary btn-sm" href="admin.php?tab=payments">Xem tất cả thanh toán</a>
+                                    <?php endif; ?>
+                                </div>
+                            <?php else: ?>
+                                <div class="table-responsive">
+                                    <table class="vast-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Đơn hàng &amp; Trạng thái đơn</th>
+                                                <th>Khách hàng</th>
+                                                <th>Số tiền &amp; Hình thức</th>
+                                                <th>Trạng thái thanh toán</th>
+                                                <th>Đối soát SePay &amp; Bill</th>
+                                                <th style="text-align:right">Thao tác Admin</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php foreach ($paymentRecords as $rec):
+                                                $recStage = $rec['payment_stage'] ?? OrderWorkflow::resolvePaymentStage($rec);
+                                                $recOrderMeta = $statusMeta[$rec['order_status']] ?? ['label' => $rec['order_status'], 'badge' => 'badge-neutral'];
+                                                $recProofs = $rec['payment_proofs'] ?? [];
+                                                $latestProof = $recProofs[0] ?? null;
+                                                $recTx = $rec['sepay_tx'] ?? null;
+                                                $canAdminReviewPay = !empty($recStage['isOnline']) && ($rec['payment_status'] ?? 'pending') === 'pending' && ($rec['order_status'] ?? '') !== 'cancelled';
+                                            ?>
+                                                <tr>
+                                                    <td>
+                                                        <a class="mono-id" href="admin.php?tab=orders&amp;order=<?= rawurlencode($rec['id']) ?>" style="font-weight:700"><?= $e($rec['id']) ?></a>
+                                                        <div style="margin-top:4px"><span class="badge <?= $e($recOrderMeta['badge']) ?>"><?= $e($recOrderMeta['label']) ?></span></div>
+                                                        <div class="admin-muted" style="font-size:.74rem;margin-top:3px"><?= $e($formatDateTime($rec['created_at'])) ?></div>
+                                                    </td>
+                                                    <td>
+                                                        <div class="product-meta-title"><?= $e($rec['customer_name']) ?></div>
+                                                        <div class="admin-muted" style="font-size:.76rem"><?= $e($rec['customer_phone'] ?: '—') ?></div>
+                                                    </td>
+                                                    <td>
+                                                        <strong class="price-display"><?= $money($rec['total']) ?></strong>
+                                                        <div style="font-size:.78rem;color:var(--text-secondary);margin-top:3px"><?= $e($rec['payment_method'] ?: '—') ?></div>
+                                                        <?php if (!empty($rec['payment_transaction_code'])): ?>
+                                                            <div style="font-size:.73rem;margin-top:2px">GD: <span class="mono-id"><?= $e($rec['payment_transaction_code']) ?></span></div>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td>
+                                                        <span class="badge <?= $e($recStage['badge']) ?>"><?= $e($recStage['label']) ?></span>
+                                                        <?php if ((float)($rec['refunded_amount'] ?? 0) > 0): ?>
+                                                            <div style="font-size:.74rem;color:var(--status-danger-text);margin-top:4px">Hoàn: <?= $money($rec['refunded_amount']) ?></div>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td style="min-width:210px">
+                                                        <div style="display:grid;gap:6px">
+                                                            <?php if ($recTx): ?>
+                                                                <div style="font-size:.76rem">
+                                                                    <span class="badge <?= ($recTx['match_status'] ?? '') === 'underpaid' ? 'badge-warning' : 'badge-info' ?>">
+                                                                        SePay +<?= $e($money($recTx['transfer_amount'])) ?>
+                                                                    </span>
+                                                                    <span class="admin-muted"> · <?= $e($recTx['gateway']) ?></span>
+                                                                </div>
+                                                            <?php endif; ?>
+                                                            <?php if ($latestProof):
+                                                                $lpSt = (string)($latestProof['status'] ?? 'pending_review');
+                                                                $lpBadge = $lpSt === 'approved' ? ['Đã duyệt', 'badge-success'] : ($lpSt === 'rejected' ? ['Từ chối', 'badge-danger'] : ['Chờ duyệt', 'badge-warning']);
+                                                            ?>
+                                                                <div style="display:flex;align-items:center;gap:8px">
+                                                                    <a href="<?= $e($latestProof['file_path']) ?>" target="_blank" rel="noopener" title="Xem ảnh bill đầy đủ">
+                                                                        <img src="<?= $e($latestProof['file_path']) ?>" alt="Bill <?= $e($rec['id']) ?>" style="width:42px;height:48px;object-fit:cover;border-radius:4px;border:1px solid var(--border-color)">
+                                                                    </a>
+                                                                    <div style="font-size:.74rem">
+                                                                        <span class="badge <?= $lpBadge[1] ?>"><?= $e($lpBadge[0]) ?> (<?= $e(count($recProofs)) ?>)</span>
+                                                                        <?php if (!empty($latestProof['note'])): ?>
+                                                                            <div class="admin-muted" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<?= $e($latestProof['note']) ?>"><?= $e($latestProof['note']) ?></div>
+                                                                        <?php endif; ?>
+                                                                        <?php if (!empty($latestProof['admin_note'])): ?>
+                                                                            <div style="color:<?= $lpSt === 'rejected' ? 'var(--status-danger-text)' : 'var(--status-success-text)' ?>">Admin: <?= $e($latestProof['admin_note']) ?></div>
+                                                                        <?php endif; ?>
+                                                                    </div>
+                                                                </div>
+                                                            <?php elseif (!$recTx): ?>
+                                                                <span class="admin-muted" style="font-size:.76rem">Chưa có bill / GD SePay</span>
+                                                            <?php endif; ?>
+                                                        </div>
+                                                    </td>
+                                                    <td style="text-align:right">
+                                                        <div style="display:grid;gap:6px;justify-items:end">
+                                                            <?php if ($canAdminReviewPay): ?>
+                                                                <div class="admin-actions" style="justify-content:flex-end">
+                                                                    <form method="post" onsubmit="return confirm('Duyệt xác nhận ĐÃ THANH TOÁN <?= $e($money($rec['total'])) ?> cho đơn #<?= $e($rec['id']) ?>?')">
+                                                                        <?= $formAction('admin_approve_qr_payment') ?>
+                                                                        <input type="hidden" name="order_code" value="<?= $e($rec['id']) ?>">
+                                                                        <input type="hidden" name="return_tab" value="payments">
+                                                                        <input type="hidden" name="return_pay_status" value="<?= $e($curPayStatus) ?>">
+                                                                        <button class="btn-success-sm" type="submit">Duyệt thanh toán</button>
+                                                                    </form>
+                                                                    <a class="btn-secondary btn-xs" href="admin.php?tab=orders&amp;order=<?= rawurlencode($rec['id']) ?>">Chi tiết</a>
+                                                                </div>
+                                                                <details style="text-align:right">
+                                                                    <summary style="cursor:pointer;font-size:.75rem;color:var(--status-danger-text);font-weight:600">Từ chối bill</summary>
+                                                                    <form method="post" style="display:flex;gap:6px;margin-top:6px;align-items:center">
+                                                                        <?= $formAction('admin_reject_qr_payment') ?>
+                                                                        <input type="hidden" name="order_code" value="<?= $e($rec['id']) ?>">
+                                                                        <input type="hidden" name="return_tab" value="payments">
+                                                                        <input type="hidden" name="return_pay_status" value="<?= $e($curPayStatus) ?>">
+                                                                        <input name="reason" required minlength="3" placeholder="Lý do từ chối..." style="font-size:.75rem;padding:4px 8px;width:165px">
+                                                                        <button class="btn-danger-sm" type="submit" style="padding:4px 8px;font-size:.75rem">Gửi</button>
+                                                                    </form>
+                                                                </details>
+                                                            <?php else: ?>
+                                                                <a class="btn-secondary btn-xs" href="admin.php?tab=orders&amp;order=<?= rawurlencode($rec['id']) ?>">
+                                                                    <?= $icon('eye', 14) ?>
+                                                                    <span>Chi tiết</span>
+                                                                </a>
+                                                            <?php endif; ?>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            <?php endif; ?>
+                        </div>
                     </section>
 
                 <?php elseif ($tab === 'collections'): ?>
@@ -2108,8 +2462,8 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                     <section class="card">
                         <div class="card-header">
                             <div>
-                                <h2 class="card-title">Tích hợp SePay VietQR &amp; Webhook Tự Động</h2>
-                                <p class="card-subtitle">Tự động đối soát biến động số dư và chuyển đơn hàng chờ thanh toán sang Đã thanh toán &amp; Đã xác nhận</p>
+                                <h2 class="card-title">Tích hợp SePay VietQR &amp; Duyệt Thanh Toán QR</h2>
+                                <p class="card-subtitle">Đối soát biến động số dư SePay, kiểm tra ảnh bill khách tải lên và duyệt xác nhận qua Admin để tránh tranh chấp</p>
                             </div>
                             <div class="admin-actions">
                                 <?php if (!empty($sepayConfig['apiToken'])): ?>
@@ -2118,6 +2472,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                         <button class="btn-success-sm" type="submit">Đồng bộ SePay ngay</button>
                                     </form>
                                 <?php endif; ?>
+                                <a class="btn-secondary btn-sm" href="admin.php?tab=payments">Quản lý Thanh toán →</a>
                                 <a class="btn-secondary btn-sm" href="<?= $e($sepayConfig['companyUrl'] ?? 'https://my.sepay.vn/company/ordersuccess') ?>" target="_blank" rel="noopener">Mở SePay Dashboard</a>
                                 <a class="btn-primary btn-sm" href="admin.php?tab=settings">Cấu hình tài khoản SePay</a>
                             </div>
@@ -2146,14 +2501,97 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                     </div>
                                     <div style="font-size:.75rem;color:var(--text-muted)">
                                         <?php if (!empty($sepayConfig['apiToken'])): ?>
-                                            Hệ thống tự đồng bộ giao dịch thật từ <code>my.sepay.vn/userapi/transactions/list</code> mỗi 3 giây (chạy được cả trên localhost).
+                                            Hệ thống tự đồng bộ giao dịch thật từ <code>my.sepay.vn/userapi/transactions/list</code> và luôn yêu cầu Admin duyệt trước khi chốt thanh toán.
                                         <?php elseif (strpos((string)($sepayConfig['webhookUrl'] ?? ''), 'localhost') !== false || strpos((string)($sepayConfig['webhookUrl'] ?? ''), '127.0.0.1') !== false): ?>
-                                            Trên <code>localhost</code>, bạn chỉ cần dán <strong>SePay API Token</strong> trong Cài đặt Shop là check được giao dịch thật ngay (hoặc dùng nút Test giả lập bên dưới).
+                                            Trên <code>localhost</code>, gắn <strong>SePay API Token</strong> trong Cài đặt Shop để tự đối soát giao dịch thật, hoặc kiểm tra ảnh bill khách tải lên để duyệt trực tiếp.
                                         <?php else: ?>
-                                            Sẵn sàng nhận webhook trực tiếp từ <code>my.sepay.vn</code>.
+                                            Sẵn sàng nhận webhook từ <code>my.sepay.vn</code> và duyệt thanh toán QR qua Admin.
                                         <?php endif; ?>
                                     </div>
                                 </div>
+                            </div>
+
+                            <div class="card" style="margin:0;border:1px solid var(--border-color)">
+                                <div class="card-header">
+                                    <div>
+                                        <h3 class="card-title" style="font-size:1rem">Đơn thanh toán QR / Bill chờ Admin duyệt (<?= $e(count($sepayPendingApprovals ?? [])) ?>)</h3>
+                                        <p class="card-subtitle">Kiểm tra ảnh bill khách gửi hoặc biến động SePay rồi bấm duyệt xác nhận</p>
+                                    </div>
+                                </div>
+                                <?php if (empty($sepayPendingApprovals)): ?>
+                                    <div class="empty-state" style="padding:20px">
+                                        <p style="margin:0">Hiện không có đơn QR nào chờ duyệt thanh toán.</p>
+                                    </div>
+                                <?php else: ?>
+                                    <div class="table-responsive">
+                                        <table class="vast-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Đơn hàng</th>
+                                                    <th>Khách hàng</th>
+                                                    <th>Số tiền</th>
+                                                    <th>Đối soát SePay</th>
+                                                    <th>Bill khách tải lên</th>
+                                                    <th style="text-align:right">Duyệt qua Admin</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <?php foreach ($sepayPendingApprovals as $pa):
+                                                    $paProof = $pa['proofs'][0] ?? null;
+                                                    $paTx = $pa['sepay_tx'] ?? null;
+                                                ?>
+                                                    <tr>
+                                                        <td>
+                                                            <a href="admin.php?tab=orders&amp;order=<?= rawurlencode($pa['order_code']) ?>" class="mono-id" style="font-weight:700"><?= $e($pa['order_code']) ?></a>
+                                                            <div class="admin-muted" style="font-size:.75rem"><?= $e($formatDateTime($pa['created_at'])) ?></div>
+                                                        </td>
+                                                        <td>
+                                                            <strong><?= $e($pa['customer_name']) ?></strong>
+                                                            <div class="admin-muted" style="font-size:.76rem"><?= $e($pa['customer_phone']) ?></div>
+                                                        </td>
+                                                        <td><strong><?= $money($pa['total_amount']) ?></strong></td>
+                                                        <td>
+                                                            <?php if ($paTx): ?>
+                                                                <span class="badge badge-info">Đã khớp +<?= $e($money($paTx['amount'])) ?></span>
+                                                                <div class="admin-muted" style="font-size:.74rem"><?= $e($paTx['gateway']) ?> · <?= $e($paTx['referenceCode']) ?></div>
+                                                            <?php else: ?>
+                                                                <span class="badge badge-neutral">Chưa thấy trên SePay</span>
+                                                            <?php endif; ?>
+                                                        </td>
+                                                        <td>
+                                                            <?php if ($paProof): ?>
+                                                                <div style="display:flex;align-items:center;gap:8px">
+                                                                    <a href="<?= $e($paProof['file_path']) ?>" target="_blank" rel="noopener">
+                                                                        <img src="<?= $e($paProof['file_path']) ?>" alt="Bill" style="width:42px;height:48px;object-fit:cover;border-radius:4px;border:1px solid var(--border-color)">
+                                                                    </a>
+                                                                    <div style="font-size:.75rem">
+                                                                        <span class="badge <?= $paProof['status'] === 'rejected' ? 'badge-danger' : 'badge-warning' ?>">
+                                                                            <?= $paProof['status'] === 'rejected' ? 'Đã từ chối' : 'Chờ duyệt' ?> (<?= $e(count($pa['proofs'])) ?> ảnh)
+                                                                        </span>
+                                                                        <div class="admin-muted"><?= $e($formatDateTime($paProof['created_at'])) ?></div>
+                                                                    </div>
+                                                                </div>
+                                                            <?php else: ?>
+                                                                <span class="admin-muted" style="font-size:.76rem">Chưa tải bill</span>
+                                                            <?php endif; ?>
+                                                        </td>
+                                                        <td style="text-align:right">
+                                                            <div class="admin-actions" style="justify-content:flex-end">
+                                                                <form method="post" onsubmit="return confirm('Duyệt xác nhận đã thanh toán <?= $e($money($pa['total_amount'])) ?> cho đơn #<?= $e($pa['order_code']) ?>?')">
+                                                                    <?= $formAction('admin_approve_qr_payment') ?>
+                                                                    <input type="hidden" name="order_code" value="<?= $e($pa['order_code']) ?>">
+                                                                    <input type="hidden" name="return_tab" value="sepay">
+                                                                    <button class="btn-success-sm" type="submit">Duyệt thanh toán</button>
+                                                                </form>
+                                                                <a class="btn-secondary btn-xs" href="admin.php?tab=orders&amp;order=<?= rawurlencode($pa['order_code']) ?>">Chi tiết</a>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                <?php endif; ?>
                             </div>
 
                             <?php if (!empty($sepayConfig['apiToken']) && is_array($sepayApiAccounts ?? null)): ?>

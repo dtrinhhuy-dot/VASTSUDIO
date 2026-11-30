@@ -51,7 +51,7 @@ class AdminController
         }
 
         $tab = $_GET['tab'] ?? 'dashboard';
-        $tabs = ['dashboard', 'products', 'orders', 'returns', 'sepay', 'collections', 'customers', 'coupons', 'emails', 'settings'];
+        $tabs = ['dashboard', 'products', 'orders', 'payments', 'returns', 'sepay', 'collections', 'customers', 'coupons', 'emails', 'settings'];
         if (!in_array($tab, $tabs, true)) {
             $tab = 'dashboard';
         }
@@ -65,6 +65,10 @@ class AdminController
         $orderFilters = [
             'search' => trim((string)($_GET['order_search'] ?? '')),
             'status' => (string)($_GET['status'] ?? 'all'),
+        ];
+        $paymentFilters = [
+            'search' => trim((string)($_GET['pay_search'] ?? '')),
+            'status' => (string)($_GET['pay_status'] ?? 'all'),
         ];
         $customerFilters = [
             'search' => trim((string)($_GET['customer_search'] ?? '')),
@@ -89,6 +93,7 @@ class AdminController
             'theme' => $_SESSION['admin_theme'] ?? 'dark',
             'productFilters' => $productFilters,
             'orderFilters' => $orderFilters,
+            'paymentFilters' => $paymentFilters,
             'customerFilters' => $customerFilters,
             'returnFilter' => $returnFilter,
             'emailFilter' => $emailFilter,
@@ -99,6 +104,8 @@ class AdminController
             'products' => $this->model->getProducts($productFilters),
             'editProduct' => isset($_GET['edit_product']) ? $this->model->getProduct((string)$_GET['edit_product']) : null,
             'orders' => $this->model->getOrders($orderFilters),
+            'paymentRecords' => $tab === 'payments' ? $this->model->getPaymentRecords($paymentFilters) : [],
+            'paymentSummary' => $this->model->getPaymentSummary(),
             'recentOrders' => $this->model->getRecentOrders(),
             'selectedOrder' => isset($_GET['order']) ? $this->model->getOrder((string)$_GET['order']) : null,
             'returnRequests' => $this->orderService->getReturnRequests($returnFilter),
@@ -107,6 +114,7 @@ class AdminController
             'sepayConfig' => $this->sepayService->getConfig(),
             'sepayBanks' => SepayService::supportedBanks(),
             'sepayApiAccounts' => in_array($tab, ['sepay', 'settings'], true) ? $this->sepayService->getBankAccountsFromApi() : null,
+            'sepayPendingApprovals' => $tab === 'sepay' ? $this->sepayService->getOrdersPendingPaymentApproval(50) : [],
             'emailLogs' => $this->orderService->getEmailLogs($emailFilter, 80),
             'smtpConfigured' => $mailer->isConfigured(),
             'adminNotifications' => $this->orderService->getNotifications('admin', null, 12),
@@ -293,16 +301,14 @@ class AdminController
                 $customAmt = trim((string)($_POST['amount'] ?? ''));
                 $amountOverride = ($customAmt !== '' && is_numeric($customAmt)) ? (float)$customAmt : null;
                 $res = $this->sepayService->simulateWebhookForOrder($orderCode, $amountOverride);
-                $returnTo = (string)($_POST['return_tab'] ?? 'sepay');
-                $dest = $returnTo === 'orders'
-                    ? 'admin.php?tab=orders&order=' . rawurlencode($orderCode)
-                    : 'admin.php?tab=sepay';
-                $this->redirectUrl($dest, 'SePay giả lập: ' . ($res['message'] ?? 'Đã xử lý webhook.'));
+                $this->redirectPaymentReturn((string)($_POST['return_tab'] ?? 'sepay'), $orderCode, 'SePay giả lập: ' . ($res['message'] ?? 'Đã xử lý webhook.'));
                 break;
 
             case 'sepay_sync_now':
                 $accRes = $this->sepayService->getBankAccountsFromApi(true);
                 $txRes = $this->sepayService->syncRecentTransactionsFromApi(30, true);
+                $returnTo = (string)($_POST['return_tab'] ?? 'sepay');
+                $syncTab = $returnTo === 'payments' ? 'payments' : 'sepay';
                 $autoFilledMsg = '';
                 if (!empty($accRes['ok']) && !empty($accRes['accounts'][0])) {
                     $firstAcc = $accRes['accounts'][0];
@@ -324,12 +330,26 @@ class AdminController
                     }
                 }
                 if (empty($accRes['ok'])) {
-                    $this->redirectUrl('admin.php?tab=sepay', 'Lỗi kết nối SePay API: ' . ($accRes['error'] ?? 'Không xác định'));
+                    $this->redirectUrl('admin.php?tab=' . $syncTab, 'Lỗi kết nối SePay API: ' . ($accRes['error'] ?? 'Không xác định'));
                 }
                 $accCount = count($accRes['accounts'] ?? []);
                 $txChecked = (int)($txRes['checked'] ?? 0);
                 $txMatched = count($txRes['matched'] ?? []);
-                $this->redirect('sepay', "Đã đồng bộ SePay API (HTTP 200): {$accCount} tài khoản ngân hàng liên kết, kiểm tra {$txChecked} giao dịch mới ({$txMatched} khớp đơn).{$autoFilledMsg}");
+                $this->redirect($syncTab, "Đã đồng bộ SePay API (HTTP 200): {$accCount} tài khoản ngân hàng liên kết, kiểm tra {$txChecked} giao dịch mới ({$txMatched} khớp đơn).{$autoFilledMsg}");
+                break;
+
+            case 'admin_approve_qr_payment':
+                $orderCode = trim((string)($_POST['order_code'] ?? ''));
+                $note = trim((string)($_POST['note'] ?? ''));
+                $res = $this->sepayService->adminApproveQrPayment($orderCode, $adminId, $adminName, $note);
+                $this->redirectPaymentReturn((string)($_POST['return_tab'] ?? 'orders'), $orderCode, $res['message'] ?? "Đã duyệt thanh toán đơn #{$orderCode}.");
+                break;
+
+            case 'admin_reject_qr_payment':
+                $orderCode = trim((string)($_POST['order_code'] ?? ''));
+                $reason = trim((string)($_POST['reason'] ?? ''));
+                $res = $this->sepayService->adminRejectQrPayment($orderCode, $adminId, $adminName, $reason);
+                $this->redirectPaymentReturn((string)($_POST['return_tab'] ?? 'orders'), $orderCode, $res['message'] ?? "Đã từ chối bill thanh toán đơn #{$orderCode}.");
                 break;
 
             case 'settings_save':
@@ -398,6 +418,7 @@ class AdminController
             'dashboard' => 'Tổng quan kinh doanh',
             'products' => 'Quản lý Sản phẩm',
             'orders' => 'Quản lý Đơn hàng',
+            'payments' => 'Quản lý Thanh toán & Đối soát',
             'returns' => 'Quản lý Đổi Trả & Hoàn Tiền',
             'sepay' => 'Giao dịch & Webhook SePay',
             'collections' => 'Bộ sưu tập thời trang',
@@ -407,6 +428,19 @@ class AdminController
             'settings' => 'Cài đặt Cửa hàng',
         ];
         return $titles[$tab] ?? 'Tổng quan kinh doanh';
+    }
+
+    private function redirectPaymentReturn(string $returnTo, string $orderCode, string $message): void
+    {
+        if ($returnTo === 'payments') {
+            $payStatus = trim((string)($_POST['return_pay_status'] ?? ''));
+            $dest = 'admin.php?tab=payments' . ($payStatus !== '' && $payStatus !== 'all' ? '&pay_status=' . rawurlencode($payStatus) : '');
+            $this->redirectUrl($dest, $message);
+        }
+        $dest = $returnTo === 'sepay'
+            ? 'admin.php?tab=sepay'
+            : 'admin.php?tab=orders&order=' . rawurlencode($orderCode);
+        $this->redirectUrl($dest, $message);
     }
 
     private function redirect(string $tab, string $message): void

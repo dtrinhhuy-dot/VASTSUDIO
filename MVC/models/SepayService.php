@@ -149,6 +149,23 @@ class SepayService
     {
         $cfg = $this->getConfig();
         $isDemoAcc = $cfg['bankAccountClean'] === '' || $cfg['bankAccountClean'] === '998877665500';
+        $acc = $cfg['bankAccountClean'] !== '' ? $cfg['bankAccountClean'] : '998877665500';
+        $bank = $cfg['bankCode'] !== '' ? $cfg['bankCode'] : 'Vietcombank';
+        $owner = $cfg['bankOwner'] ?: 'CONG TY TNHH VAST STUDIO VIETNAM';
+
+        $previewQrUrl = 'https://vietqr.app/img?' . http_build_query([
+            'bank' => $bank,
+            'acc' => $acc,
+            'template' => 'compact',
+            'showinfo' => 'true',
+            'holder' => $owner,
+        ]);
+        $fallbackPreviewQrUrl = 'https://qr.sepay.vn/img?' . http_build_query([
+            'acc' => $acc,
+            'bank' => $bank,
+            'template' => 'compact',
+        ]);
+
         return [
             'enabled' => $cfg['enabled'],
             'companyUrl' => $cfg['companyUrl'],
@@ -158,6 +175,8 @@ class SepayService
             'bankAccountClean' => $cfg['bankAccountClean'],
             'bankOwner' => $cfg['bankOwner'],
             'prefix' => $cfg['prefix'],
+            'previewQrUrl' => $previewQrUrl,
+            'fallbackPreviewQrUrl' => $fallbackPreviewQrUrl,
             'webhookConfigured' => $cfg['apiKey'] !== '',
             'apiSyncConfigured' => $cfg['apiToken'] !== '',
             'isDemoAccount' => $isDemoAcc,
@@ -181,6 +200,16 @@ class SepayService
         $bank = $cfg['bankCode'] !== '' ? $cfg['bankCode'] : 'Vietcombank';
         $owner = $cfg['bankOwner'] ?: 'CONG TY TNHH VAST STUDIO VIETNAM';
 
+        $vietQrAppUrl = 'https://vietqr.app/img?' . http_build_query([
+            'bank' => $bank,
+            'acc' => $acc,
+            'template' => 'compact',
+            'showinfo' => 'true',
+            'holder' => $owner,
+            'amount' => $amount,
+            'des' => $transferContent,
+        ]);
+
         $sepayQrUrl = 'https://qr.sepay.vn/img?' . http_build_query([
             'acc' => $acc,
             'bank' => $bank,
@@ -189,17 +218,12 @@ class SepayService
             'template' => 'compact',
         ]);
 
-        $fallbackQrUrl = 'https://img.vietqr.io/image/' . rawurlencode(strtolower($bank)) . '-' . rawurlencode($acc) . '-compact2.png?' . http_build_query([
-            'amount' => $amount,
-            'addInfo' => $transferContent,
-            'accountName' => $owner,
-        ]);
-
+        $detectedTx = $orderCode !== '' ? $this->getLatestMatchedTransaction($orderCode) : null;
         $isDemo = $cfg['bankAccountClean'] === '' || $cfg['bankAccountClean'] === '998877665500';
         return [
             'enabled' => $cfg['enabled'],
-            'qrUrl' => $sepayQrUrl,
-            'fallbackQrUrl' => $fallbackQrUrl,
+            'qrUrl' => $vietQrAppUrl,
+            'fallbackQrUrl' => $sepayQrUrl,
             'bankCode' => $bank,
             'bankName' => $cfg['bankName'],
             'bankAccount' => $cfg['bankAccount'] ?: $acc,
@@ -211,6 +235,9 @@ class SepayService
             'webhookConfigured' => $cfg['apiKey'] !== '',
             'apiSyncConfigured' => $cfg['apiToken'] !== '',
             'canLocalSimulate' => $this->isLocalSandboxAllowed() && ($isDemo || ($cfg['apiToken'] === '' && $cfg['apiKey'] === '')),
+            'requiresAdminApproval' => true,
+            'sepayDetected' => $detectedTx !== null,
+            'sepayDetectedTx' => $detectedTx,
         ];
     }
 
@@ -556,14 +583,151 @@ class SepayService
             }
 
             $matchStatus = ($transferAmount > $expectedAmount + 0.01) ? 'overpaid' : 'matched';
-            $matchNote = ($isSimulation ? '[Giả lập] ' : '') . "Đã thanh toán {$this->money($transferAmount)} qua {$gateway} (Mã GD: {$refDisplay})";
+            $matchNote = ($isSimulation ? '[Giả lập] ' : '') . "SePay đã ghi nhận {$this->money($transferAmount)} qua {$gateway} (Mã GD: {$refDisplay}) — Đang chờ Admin duyệt xác nhận.";
 
+            if ($payment) {
+                if (trim((string)($payment['transaction_code'] ?? '')) === '') {
+                    $this->db->prepare(
+                        'UPDATE payments SET transaction_code = :tcode, updated_at = NOW() WHERE id = :pid'
+                    )->execute([
+                        'tcode' => $refDisplay,
+                        'pid' => (int)$payment['id'],
+                    ]);
+                }
+            } else {
+                $pmId = $this->resolveQrMethodId();
+                $this->db->prepare(
+                    "INSERT INTO payments (order_id, payment_method_id, amount, status, transaction_code)
+                     VALUES (:oid, :pmid, :amt, 'pending', :tcode)"
+                )->execute([
+                    'oid' => $oid,
+                    'pmid' => $pmId,
+                    'amt' => $expectedAmount,
+                    'tcode' => $refDisplay,
+                ]);
+            }
+
+            $this->updateTransactionMatch($txDbId, $oid, $orderCode, $matchStatus, $matchNote);
+
+            // Keep payment & order pending until Admin explicitly reviews and approves
+            $this->logStatusHistory(
+                $oid,
+                $currentStatus,
+                $currentStatus,
+                $matchNote,
+                'system',
+                null,
+                'SePay Webhook'
+            );
+
+            $custUid = (int)$order['user_id'];
+            $this->createNotification(
+                $custUid,
+                'customer',
+                $oid,
+                "SePay đã nhận CK đơn #{$orderCode}",
+                "SePay đã ghi nhận khoản chuyển " . $this->money($transferAmount) . ". Đơn hàng đang chờ Admin kiểm tra và duyệt xác nhận.",
+                'auth.php?detail_order=' . rawurlencode($orderCode)
+            );
+            $this->createNotification(
+                null,
+                'admin',
+                $oid,
+                "SePay nhận tiền đơn #{$orderCode} — Chờ duyệt",
+                $matchNote,
+                'admin.php?tab=orders&order=' . rawurlencode($orderCode)
+            );
+
+            $emailToSend = [
+                'type' => 'detected_admin',
+                'order_numeric_id' => $oid,
+                'order_code' => $orderCode,
+                'user_id' => $custUid,
+                'customer_name' => (string)($order['resolved_customer_name'] ?? $order['customer_name'] ?? 'Khách hàng'),
+                'customer_email' => (string)($order['resolved_customer_email'] ?? $order['customer_email'] ?? ''),
+                'amount' => $transferAmount,
+                'gateway' => $gateway,
+                'ref' => $refDisplay,
+                'sepay_id' => $sepayId,
+                'status_label' => OrderWorkflow::statusLabel($currentStatus),
+            ];
+
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        if ($emailToSend) {
+            $this->sendSepayDetectedAdminEmail($emailToSend);
+        }
+
+        return [
+            'success' => true,
+            'match_status' => $matchStatus ?? 'matched',
+            'order_code' => $orderCode ?? '',
+            'payment_status' => 'pending',
+            'awaiting_admin_approval' => true,
+            'sepay_id' => $sepayId,
+            'message' => $matchNote ?? 'SePay đã ghi nhận giao dịch — chờ Admin duyệt.',
+        ];
+    }
+
+    public function adminApproveQrPayment(string $orderCode, ?int $adminId, string $adminName, string $note = ''): array
+    {
+        $orderCode = trim($orderCode);
+        if ($orderCode === '') {
+            throw new InvalidArgumentException('Thiếu mã đơn hàng.');
+        }
+
+        $emailToSend = null;
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare(
+                "SELECT o.*, COALESCE(NULLIF(o.customer_name, ''), u.full_name, u.email) AS resolved_customer_name,
+                        COALESCE(NULLIF(o.customer_email, ''), u.email, '') AS resolved_customer_email
+                 FROM orders o
+                 LEFT JOIN users u ON u.id = o.user_id
+                 WHERE o.order_code = :code
+                 LIMIT 1 FOR UPDATE"
+            );
+            $stmt->execute(['code' => $orderCode]);
+            $order = $stmt->fetch();
+            if (!$order) {
+                throw new InvalidArgumentException("Không tìm thấy đơn hàng #{$orderCode}.");
+            }
+
+            $oid = (int)$order['id'];
+            $currentStatus = (string)$order['current_status'];
+            if (in_array($currentStatus, [OrderWorkflow::STATUS_CANCELLED, OrderWorkflow::STATUS_RETURN_COMPLETED], true)) {
+                throw new InvalidArgumentException('Không thể duyệt thanh toán cho đơn đã hủy hoặc đã hoàn tất đổi trả.');
+            }
+
+            $payStmt = $this->db->prepare('SELECT * FROM payments WHERE order_id = :oid ORDER BY id DESC LIMIT 1 FOR UPDATE');
+            $payStmt->execute(['oid' => $oid]);
+            $payment = $payStmt->fetch();
+            if ($payment && (string)$payment['status'] === 'paid') {
+                throw new InvalidArgumentException("Đơn hàng #{$orderCode} đã được xác nhận thanh toán trước đó.");
+            }
+
+            $detectedTx = $this->getLatestMatchedTransaction($orderCode);
+            $refCode = trim((string)($payment['transaction_code'] ?? ''));
+            if ($refCode === '' && $detectedTx) {
+                $refCode = (string)($detectedTx['referenceCode'] ?: ('SEPAY-' . $detectedTx['sepayId']));
+            }
+            if ($refCode === '') {
+                $refCode = 'ADMIN-' . date('YmdHis');
+            }
+
+            $expectedAmount = (float)$order['total_amount'];
             if ($payment) {
                 $paidPaymentId = (int)$payment['id'];
                 $this->db->prepare(
                     "UPDATE payments SET status = 'paid', transaction_code = :tcode, updated_at = NOW() WHERE id = :pid"
                 )->execute([
-                    'tcode' => $refDisplay,
+                    'tcode' => $refCode,
                     'pid' => $paidPaymentId,
                 ]);
             } else {
@@ -575,24 +739,33 @@ class SepayService
                     'oid' => $oid,
                     'pmid' => $pmId,
                     'amt' => $expectedAmount,
-                    'tcode' => $refDisplay,
+                    'tcode' => $refCode,
                 ]);
                 $paidPaymentId = (int)$this->db->lastInsertId();
             }
 
-            if ($paidPaymentId > 0) {
-                $this->db->prepare(
-                    "INSERT INTO payment_status_history (payment_id, status, gateway_response)
-                     VALUES (:pid, 'paid', :resp)"
-                )->execute([
-                    'pid' => $paidPaymentId,
-                    'resp' => mb_substr($matchNote, 0, 1000),
-                ]);
-            }
+            $historyText = "Admin ({$adminName}) đã duyệt xác nhận thanh toán QR ({$refCode})" . ($note !== '' ? ": {$note}" : '');
+            $this->db->prepare(
+                "INSERT INTO payment_status_history (payment_id, status, gateway_response)
+                 VALUES (:pid, 'paid', :resp)"
+            )->execute([
+                'pid' => $paidPaymentId,
+                'resp' => mb_substr($historyText, 0, 1000),
+            ]);
 
-            $this->updateTransactionMatch($txDbId, $oid, $orderCode, $matchStatus, $matchNote);
+            $this->db->prepare(
+                "UPDATE order_payment_proofs
+                 SET status = 'approved',
+                     admin_note = :note,
+                     reviewed_by = :by,
+                     reviewed_at = NOW()
+                 WHERE order_id = :oid AND status = 'pending_review'"
+            )->execute([
+                'note' => $note !== '' ? mb_substr($note, 0, 490) : 'Đã đối soát & duyệt thanh toán.',
+                'by' => $adminName,
+                'oid' => $oid,
+            ]);
 
-            // Auto-confirm strictly from pending -> confirmed only (never skip steps or mark completed)
             $newStatus = $currentStatus;
             if ($currentStatus === OrderWorkflow::STATUS_PENDING) {
                 $newStatus = OrderWorkflow::STATUS_CONFIRMED;
@@ -608,10 +781,10 @@ class SepayService
                 $oid,
                 $currentStatus,
                 $newStatus,
-                $matchNote,
-                'system',
-                null,
-                'SePay Webhook'
+                $historyText,
+                'admin',
+                $adminId,
+                $adminName
             );
 
             $custUid = (int)$order['user_id'];
@@ -619,17 +792,9 @@ class SepayService
                 $custUid,
                 'customer',
                 $oid,
-                "Thanh toán thành công đơn #{$orderCode}",
-                "Hệ thống SePay đã xác nhận khoản chuyển " . $this->money($transferAmount) . ". Đơn hàng của bạn đã được xác nhận.",
+                "Admin đã xác nhận thanh toán #{$orderCode}",
+                "Admin đã duyệt khoản thanh toán " . $this->money($expectedAmount) . " cho đơn hàng #{$orderCode}.",
                 'auth.php?detail_order=' . rawurlencode($orderCode)
-            );
-            $this->createNotification(
-                null,
-                'admin',
-                $oid,
-                "SePay: Đơn #{$orderCode} đã thanh toán",
-                $matchNote,
-                'admin.php?tab=orders&order=' . rawurlencode($orderCode)
             );
 
             $emailToSend = [
@@ -638,10 +803,10 @@ class SepayService
                 'user_id' => $custUid,
                 'customer_name' => (string)($order['resolved_customer_name'] ?? $order['customer_name'] ?? 'Khách hàng'),
                 'customer_email' => (string)($order['resolved_customer_email'] ?? $order['customer_email'] ?? ''),
-                'amount' => $transferAmount,
-                'gateway' => $gateway,
-                'ref' => $refDisplay,
-                'sepay_id' => $sepayId,
+                'amount' => $expectedAmount,
+                'gateway' => ($detectedTx['gateway'] ?? '') ?: 'SePay VietQR (Admin duyệt)',
+                'ref' => $refCode,
+                'sepay_id' => 'ADMIN-' . $paidPaymentId,
                 'status_label' => OrderWorkflow::statusLabel($newStatus),
             ];
 
@@ -659,12 +824,218 @@ class SepayService
 
         return [
             'success' => true,
-            'match_status' => $matchStatus ?? 'matched',
-            'order_code' => $orderCode ?? '',
+            'order_code' => $orderCode,
             'payment_status' => 'paid',
-            'sepay_id' => $sepayId,
-            'message' => $matchNote ?? 'Thanh toán SePay thành công.',
+            'order_status' => $newStatus,
+            'message' => "Đã duyệt xác nhận thanh toán đơn #{$orderCode}.",
         ];
+    }
+
+    public function adminRejectQrPayment(string $orderCode, ?int $adminId, string $adminName, string $reason): array
+    {
+        $orderCode = trim($orderCode);
+        $reason = trim($reason);
+        if ($orderCode === '') {
+            throw new InvalidArgumentException('Thiếu mã đơn hàng.');
+        }
+        if (mb_strlen($reason) < 3) {
+            throw new InvalidArgumentException('Vui lòng nhập lý do từ chối bill / chưa xác nhận thanh toán.');
+        }
+
+        $emailData = null;
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare(
+                "SELECT o.*, COALESCE(NULLIF(o.customer_name, ''), u.full_name, u.email) AS resolved_customer_name,
+                        COALESCE(NULLIF(o.customer_email, ''), u.email, '') AS resolved_customer_email
+                 FROM orders o
+                 LEFT JOIN users u ON u.id = o.user_id
+                 WHERE o.order_code = :code
+                 LIMIT 1 FOR UPDATE"
+            );
+            $stmt->execute(['code' => $orderCode]);
+            $order = $stmt->fetch();
+            if (!$order) {
+                throw new InvalidArgumentException("Không tìm thấy đơn hàng #{$orderCode}.");
+            }
+
+            $oid = (int)$order['id'];
+            $currentStatus = (string)$order['current_status'];
+            if (in_array($currentStatus, [OrderWorkflow::STATUS_CANCELLED, OrderWorkflow::STATUS_RETURN_COMPLETED], true)) {
+                throw new InvalidArgumentException('Đơn hàng đã hủy/đổi trả xong.');
+            }
+
+            $payStmt = $this->db->prepare('SELECT status FROM payments WHERE order_id = :oid ORDER BY id DESC LIMIT 1');
+            $payStmt->execute(['oid' => $oid]);
+            if ((string)$payStmt->fetchColumn() === 'paid') {
+                throw new InvalidArgumentException("Đơn hàng #{$orderCode} đã được duyệt thanh toán rồi.");
+            }
+
+            $rejStmt = $this->db->prepare(
+                "UPDATE order_payment_proofs
+                 SET status = 'rejected',
+                     admin_note = :note,
+                     reviewed_by = :by,
+                     reviewed_at = NOW()
+                 WHERE order_id = :oid AND status = 'pending_review'"
+            );
+            $rejStmt->execute([
+                'note' => mb_substr($reason, 0, 490),
+                'by' => $adminName,
+                'oid' => $oid,
+            ]);
+            if ($rejStmt->rowCount() === 0) {
+                $latestId = (int)$this->db->query("SELECT id FROM order_payment_proofs WHERE order_id = {$oid} ORDER BY id DESC LIMIT 1")->fetchColumn();
+                if ($latestId > 0) {
+                    $this->db->prepare(
+                        "UPDATE order_payment_proofs SET status = 'rejected', admin_note = :note, reviewed_by = :by, reviewed_at = NOW() WHERE id = :id"
+                    )->execute([
+                        'note' => mb_substr($reason, 0, 490),
+                        'by' => $adminName,
+                        'id' => $latestId,
+                    ]);
+                }
+            }
+
+            $this->logStatusHistory(
+                $oid,
+                $currentStatus,
+                $currentStatus,
+                "Admin ({$adminName}) chưa duyệt bill / thanh toán QR: {$reason}",
+                'admin',
+                $adminId,
+                $adminName
+            );
+
+            $custUid = (int)$order['user_id'];
+            $this->createNotification(
+                $custUid,
+                'customer',
+                $oid,
+                "Cần kiểm tra bill đơn #{$orderCode}",
+                "Admin chưa xác nhận thanh toán đơn #{$orderCode}: {$reason}. Vui lòng tải lại ảnh bill chuyển khoản rõ nét.",
+                'auth.php?detail_order=' . rawurlencode($orderCode)
+            );
+
+            $emailData = [
+                'order_numeric_id' => $oid,
+                'order_code' => $orderCode,
+                'user_id' => $custUid,
+                'customer_name' => (string)($order['resolved_customer_name'] ?? $order['customer_name'] ?? 'Khách hàng'),
+                'customer_email' => (string)($order['resolved_customer_email'] ?? $order['customer_email'] ?? ''),
+                'reason' => $reason,
+            ];
+
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        if ($emailData && $emailData['customer_email'] !== '') {
+            $baseUrl = $this->mailer->getBaseUrl();
+            $body = "<p>Xin chào <strong>" . htmlspecialchars($emailData['customer_name'], ENT_QUOTES, 'UTF-8') . "</strong>,</p>
+                <p>Admin VAST STUDIO hiện chưa thể duyệt xác nhận thanh toán cho đơn <strong>#{$orderCode}</strong>.</p>
+                <p><strong>Lý do:</strong> " . htmlspecialchars($emailData['reason'], ENT_QUOTES, 'UTF-8') . "</p>
+                <p>Vui lòng kiểm tra lại giao dịch ngân hàng và tải ảnh bill chuyển khoản rõ nét hơn để hai bên đối soát nhanh chóng.</p>";
+            $this->mailer->sendTemplated([
+                'user_id' => $emailData['user_id'],
+                'order_id' => $emailData['order_numeric_id'],
+                'recipient_email' => $emailData['customer_email'],
+                'subject' => "[VAST STUDIO] Cần bổ sung bill thanh toán đơn #{$orderCode}",
+                'template_code' => 'payment_proof_rejected',
+                'idempotency_key' => 'proof_rej_' . $orderCode . '_' . substr(md5($emailData['reason'] . date('YmdHi')), 0, 8),
+                'body_html' => Mailer::wrapHtml("Kiểm tra bill đơn #{$orderCode}", $body, "{$baseUrl}/order-tracking.php?order=" . rawurlencode($orderCode), 'Tải lại ảnh bill'),
+            ]);
+        }
+
+        return [
+            'success' => true,
+            'order_code' => $orderCode,
+            'message' => "Đã ghi nhận từ chối bill & yêu cầu khách gửi lại cho đơn #{$orderCode}.",
+        ];
+    }
+
+    public function getOrdersPendingPaymentApproval(int $limit = 40): array
+    {
+        $sql = "SELECT o.id AS numeric_id, o.order_code, o.total_amount, o.current_status, o.created_at,
+                       COALESCE(NULLIF(o.customer_name, ''), u.full_name, u.email, 'Khách hàng') AS customer_name,
+                       COALESCE(NULLIF(o.customer_phone, ''), u.phone, '') AS customer_phone,
+                       (SELECT pm.name FROM payments p JOIN payment_methods pm ON pm.id = p.payment_method_id WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_method,
+                       (SELECT p.status FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_status,
+                       (SELECT p.transaction_code FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_transaction_code
+                FROM orders o
+                LEFT JOIN users u ON u.id = o.user_id
+                WHERE o.current_status NOT IN ('cancelled', 'return_completed')
+                  AND COALESCE((SELECT p.status FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), 'pending') = 'pending'
+                  AND (
+                      EXISTS (SELECT 1 FROM order_payment_proofs opp WHERE opp.order_id = o.id)
+                      OR EXISTS (SELECT 1 FROM sepay_transactions st WHERE st.order_code = o.order_code AND st.match_status IN ('matched', 'overpaid', 'underpaid'))
+                      OR COALESCE((SELECT LOWER(pm.code) FROM payments p JOIN payment_methods pm ON pm.id = p.payment_method_id WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), '') IN ('qr', 'bank_transfer', 'momo')
+                  )
+                ORDER BY o.id DESC
+                LIMIT " . max(1, min(100, $limit));
+        $rows = $this->db->query($sql)->fetchAll();
+        if (!$rows) {
+            return [];
+        }
+
+        $proofStmt = $this->db->prepare('SELECT * FROM order_payment_proofs WHERE order_id = :oid ORDER BY id DESC');
+        foreach ($rows as &$row) {
+            $proofStmt->execute(['oid' => (int)$row['numeric_id']]);
+            $row['proofs'] = $proofStmt->fetchAll();
+            $row['sepay_tx'] = $this->getLatestMatchedTransaction((string)$row['order_code']);
+        }
+        unset($row);
+        return $rows;
+    }
+
+    private function getLatestMatchedTransaction(string $orderCode): ?array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT sepay_id, gateway, reference_code, transfer_amount, transaction_date, match_status, note
+             FROM sepay_transactions
+             WHERE order_code = :code AND match_status IN ('matched', 'overpaid')
+             ORDER BY id DESC LIMIT 1"
+        );
+        $stmt->execute(['code' => $orderCode]);
+        $tx = $stmt->fetch();
+        if (!$tx) {
+            return null;
+        }
+        return [
+            'sepayId' => $tx['sepay_id'] ? (int)$tx['sepay_id'] : null,
+            'gateway' => (string)$tx['gateway'],
+            'referenceCode' => (string)$tx['reference_code'],
+            'amount' => (float)$tx['transfer_amount'],
+            'transactionDate' => $tx['transaction_date'],
+            'matchStatus' => (string)$tx['match_status'],
+            'note' => (string)$tx['note'],
+        ];
+    }
+
+    private function sendSepayDetectedAdminEmail(array $info): void
+    {
+        $baseUrl = $this->mailer->getBaseUrl();
+        $orderCode = $info['order_code'];
+        $amountFmt = $this->money((float)$info['amount']);
+        $adminBody = "<p>SePay vừa ghi nhận giao dịch chuyển khoản khớp đơn hàng <strong>#{$orderCode}</strong>:</p>
+            <ul>
+                <li><strong>Số tiền nhận:</strong> {$amountFmt}</li>
+                <li><strong>Cổng ngân hàng:</strong> " . htmlspecialchars($info['gateway'], ENT_QUOTES, 'UTF-8') . "</li>
+                <li><strong>Mã giao dịch:</strong> <code>" . htmlspecialchars($info['ref'], ENT_QUOTES, 'UTF-8') . "</code></li>
+            </ul>
+            <p>Vui lòng vào Admin đối soát và bấm <strong>Duyệt xác nhận thanh toán</strong> để xác nhận đơn hàng.</p>";
+        $this->mailer->sendTemplated([
+            'order_id' => $info['order_numeric_id'],
+            'recipient_email' => $this->mailer->getAdminNotificationEmail(),
+            'subject' => "[VAST STUDIO] SePay ghi nhận {$amountFmt} — Chờ duyệt đơn #{$orderCode}",
+            'template_code' => 'sepay_detected_admin',
+            'idempotency_key' => 'sepay_det_admin_' . $orderCode . '_' . $info['sepay_id'],
+            'body_html' => Mailer::wrapHtml("SePay nhận tiền chờ duyệt #{$orderCode}", $adminBody, "{$baseUrl}/admin.php?tab=orders&order=" . rawurlencode($orderCode), 'Vào Admin duyệt thanh toán'),
+        ]);
     }
 
     public function simulateWebhookForOrder(string $orderCode, ?float $overrideAmount = null): array
@@ -809,13 +1180,16 @@ class SepayService
 
     private function logStatusHistory(int $orderId, ?string $fromStatus, string $toStatus, string $note, string $actorType, ?int $actorId, string $actorName): void
     {
+        $adminId = ($actorType === 'admin' && $actorId !== null && $actorId > 0) ? $actorId : null;
         $this->db->prepare(
             'INSERT INTO order_status_history (order_id, admin_id, from_status, actor_type, actor_id, actor_name, status, note)
-             VALUES (:oid, NULL, :from_st, :atype, NULL, :aname, :st, :note)'
+             VALUES (:oid, :adm_id, :from_st, :atype, :aid, :aname, :st, :note)'
         )->execute([
             'oid' => $orderId,
+            'adm_id' => $adminId,
             'from_st' => $fromStatus,
             'atype' => $actorType,
+            'aid' => $actorId,
             'aname' => $actorName,
             'st' => $toStatus,
             'note' => $note,

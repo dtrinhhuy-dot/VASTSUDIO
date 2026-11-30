@@ -21,9 +21,9 @@ include __DIR__ . '/../partials/header.php';
             <!-- Header Banner -->
             <div class="shop-header-banner">
                 <div>
-                    <h1 class="shop-header-title">DANH SÁCH SẢN PHẨM</h1>
+                    <h1 class="shop-header-title">Danh sách sản phẩm</h1>
                     <p class="shop-header-desc">
-                        Toàn bộ các thiết kế streetwear đương đại: Form boxy phóng khoáng, chất vải kỹ thuật cao cấp chuẩn form Á Đông.
+                        Toàn bộ thiết kế tại xưởng VAST STUDIO: phom boxy vừa vặn, chọn lọc theo chất liệu và độ dày vải.
                     </p>
                 </div>
 
@@ -75,7 +75,7 @@ include __DIR__ . '/../partials/header.php';
                     <div style="border-top: 1px solid var(--border-subtle); padding-top: 16px;">
                         <h4 class="filter-section-title">
                             <span>Mức giá tối đa</span>
-                            <span id="price-range-value" style="color: var(--store-gold); font-size: 0.85rem; font-weight: 800;">2.000.000 ₫</span>
+                            <span id="price-range-value" style="color: var(--store-gold); font-size: 0.85rem; font-weight: 600; font-variant-numeric: tabular-nums;">2.000.000 ₫</span>
                         </h4>
                         <div class="price-slider-box">
                             <input type="range" class="price-slider-input" id="price-range-slider" 

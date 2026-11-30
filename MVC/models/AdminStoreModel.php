@@ -173,7 +173,8 @@ class AdminStoreModel
             $sql .= ' ORDER BY o.created_at DESC';
             $statement = $this->db->prepare($sql);
             $statement->execute($params);
-            return array_map([$this, 'mapOrder'], $statement->fetchAll());
+            $rows = array_map([$this, 'mapOrder'], $statement->fetchAll());
+            return $this->hydrateOrdersPaymentData($rows);
         }
 
         $sql = 'SELECT o.* FROM orders o WHERE 1 = 1';
@@ -434,6 +435,7 @@ class AdminStoreModel
     {
         $revenueSql = $this->confirmedRevenueSqlParts();
         if ($this->legacySchema) {
+            $paymentSummary = $this->getPaymentSummary();
             return [
                 'revenue' => (float)$this->db->query(
                     "SELECT COALESCE(SUM({$revenueSql['amount']}), 0)
@@ -452,6 +454,8 @@ class AdminStoreModel
                 'pending_returns' => (int)$this->db->query(
                     "SELECT COUNT(*) FROM order_return_requests WHERE status IN ('pending_review','approved','awaiting_shipment','received','processing_exchange')"
                 )->fetchColumn(),
+                'pending_payment_approvals' => (int)($paymentSummary['counts']['awaiting_approval'] ?? 0),
+                'pending_payments_online' => (int)(($paymentSummary['counts']['awaiting_approval'] ?? 0) + ($paymentSummary['counts']['awaiting_payment'] ?? 0)),
                 'failed_emails' => (int)$this->db->query(
                     "SELECT COUNT(*) FROM email_logs WHERE status = 'failed'"
                 )->fetchColumn(),
@@ -675,10 +679,169 @@ class AdminStoreModel
         }
     }
 
+    public function getPaymentRecords(array $filters = []): array
+    {
+        if (!$this->legacySchema) {
+            return [];
+        }
+
+        $statusFilter = (string)($filters['status'] ?? 'all');
+        $search = trim((string)($filters['search'] ?? ''));
+
+        $sql = $this->legacyOrderSelect() . ' WHERE 1 = 1';
+        $params = [];
+        if ($search !== '') {
+            $sql .= " AND (o.order_code LIKE :pay_order_search
+                           OR COALESCE(NULLIF(o.customer_name, ''), u.full_name) LIKE :pay_name_search
+                           OR COALESCE(NULLIF(o.customer_phone, ''), u.phone) LIKE :pay_phone_search
+                           OR EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.transaction_code LIKE :pay_tx_search))";
+            $term = '%' . $search . '%';
+            $params['pay_order_search'] = $term;
+            $params['pay_name_search'] = $term;
+            $params['pay_phone_search'] = $term;
+            $params['pay_tx_search'] = $term;
+        }
+        $sql .= ' ORDER BY o.id DESC';
+        $statement = $this->db->prepare($sql);
+        $statement->execute($params);
+        $records = $this->hydrateOrdersPaymentData(array_map([$this, 'mapOrder'], $statement->fetchAll()));
+
+        if ($statusFilter !== 'all') {
+            $records = array_values(array_filter($records, static function (array $row) use ($statusFilter): bool {
+                $code = (string)($row['payment_stage']['code'] ?? '');
+                if ($statusFilter === 'awaiting_approval') {
+                    return in_array($code, ['sepay_detected', 'proof_uploaded', 'proof_rejected'], true);
+                }
+                return $code === $statusFilter;
+            }));
+        }
+
+        return $records;
+    }
+
+    public function getPaymentSummary(): array
+    {
+        require_once __DIR__ . '/OrderWorkflow.php';
+        $counts = [];
+        foreach (array_keys(OrderWorkflow::paymentStageOptions()) as $k) {
+            $counts[$k] = 0;
+        }
+        $amounts = [
+            'paid_total' => 0.0,
+            'awaiting_approval_total' => 0.0,
+            'awaiting_payment_total' => 0.0,
+            'refunded_total' => 0.0,
+        ];
+
+        if (!$this->legacySchema) {
+            return ['counts' => $counts, 'amounts' => $amounts];
+        }
+
+        $rows = $this->hydrateOrdersPaymentData(array_map(
+            [$this, 'mapOrder'],
+            $this->db->query($this->legacyOrderSelect() . ' ORDER BY o.id DESC')->fetchAll()
+        ));
+
+        foreach ($rows as $row) {
+            $code = (string)($row['payment_stage']['code'] ?? 'awaiting_payment');
+            $total = (float)($row['total'] ?? 0);
+            $counts['all'] += 1;
+            if (!isset($counts[$code])) {
+                $counts[$code] = 0;
+            }
+            $counts[$code] += 1;
+
+            if (in_array($code, ['sepay_detected', 'proof_uploaded', 'proof_rejected'], true)) {
+                $counts['awaiting_approval'] += 1;
+                $amounts['awaiting_approval_total'] += $total;
+            } elseif ($code === 'awaiting_payment') {
+                $amounts['awaiting_payment_total'] += $total;
+            } elseif ($code === 'paid') {
+                $amounts['paid_total'] += max(0.0, $total - (float)($row['refunded_amount'] ?? 0));
+            } elseif ($code === 'refunded') {
+                $amounts['refunded_total'] += max(0.0, (float)($row['refunded_amount'] ?? $total));
+            }
+        }
+
+        return ['counts' => $counts, 'amounts' => $amounts];
+    }
+
+    private function hydrateOrdersPaymentData(array $orders): array
+    {
+        if (!$orders) {
+            return [];
+        }
+        require_once __DIR__ . '/OrderWorkflow.php';
+
+        $numericIds = [];
+        $orderCodes = [];
+        foreach ($orders as $order) {
+            if (!empty($order['numeric_id'])) {
+                $numericIds[] = (int)$order['numeric_id'];
+            }
+            if (!empty($order['id'])) {
+                $orderCodes[] = (string)$order['id'];
+            }
+        }
+
+        $proofsByOrderId = [];
+        if ($numericIds) {
+            try {
+                $hasProofsTable = (bool)$this->db->query("SHOW TABLES LIKE 'order_payment_proofs'")->fetchColumn();
+                if ($hasProofsTable) {
+                    $idList = implode(',', array_unique(array_map('intval', $numericIds)));
+                    foreach ($this->db->query("SELECT * FROM order_payment_proofs WHERE order_id IN ({$idList}) ORDER BY id DESC") as $pf) {
+                        $proofsByOrderId[(int)$pf['order_id']][] = $pf;
+                    }
+                }
+            } catch (Throwable $e) {
+            }
+        }
+
+        $txByCode = [];
+        if ($orderCodes) {
+            try {
+                $hasSepayTable = (bool)$this->db->query("SHOW TABLES LIKE 'sepay_transactions'")->fetchColumn();
+                if ($hasSepayTable) {
+                    $placeholders = implode(',', array_fill(0, count($orderCodes), '?'));
+                    $stmt = $this->db->prepare(
+                        "SELECT sepay_id, gateway, reference_code, transfer_amount, transaction_date, match_status, order_code
+                         FROM sepay_transactions
+                         WHERE order_code IN ({$placeholders})
+                           AND match_status IN ('matched', 'overpaid', 'underpaid')
+                         ORDER BY id DESC"
+                    );
+                    $stmt->execute(array_values($orderCodes));
+                    foreach ($stmt->fetchAll() as $tx) {
+                        $code = (string)$tx['order_code'];
+                        if (!isset($txByCode[$code])) {
+                            $txByCode[$code] = $tx;
+                        }
+                    }
+                }
+            } catch (Throwable $e) {
+            }
+        }
+
+        foreach ($orders as &$order) {
+            $nid = (int)($order['numeric_id'] ?? 0);
+            $code = (string)($order['id'] ?? '');
+            $order['payment_proofs'] = $proofsByOrderId[$nid] ?? [];
+            $tx = $txByCode[$code] ?? null;
+            $order['sepay_tx'] = $tx;
+            $order['sepay_detected'] = $tx && in_array((string)$tx['match_status'], ['matched', 'overpaid'], true);
+            $order['payment_stage'] = OrderWorkflow::resolvePaymentStage($order);
+        }
+        unset($order);
+
+        return $orders;
+    }
+
     private function legacyOrderSelect(): string
     {
         return <<<'SQL'
-            SELECT o.order_code AS id,
+            SELECT o.id AS numeric_id,
+                   o.order_code AS id,
                    COALESCE(NULLIF(o.customer_name, ''), NULLIF(u.full_name, ''), u.email, 'Khách hàng') AS customer_name,
                    COALESCE(NULLIF(o.customer_phone, ''), u.phone) AS customer_phone,
                    COALESCE(NULLIF(o.customer_email, ''), u.email) AS customer_email,
@@ -686,6 +849,7 @@ class AdminStoreModel
                    COALESCE(NULLIF(o.subtotal, 0), o.total_amount) AS subtotal,
                    COALESCE(o.shipping_fee, 0) AS shipping_fee,
                    COALESCE(o.discount_amount, 0) AS discount,
+                   COALESCE(o.refunded_amount, 0) AS refunded_amount,
                    o.coupon_code,
                    o.total_amount AS total,
                    (SELECT pm.name
@@ -694,6 +858,10 @@ class AdminStoreModel
                     WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_method,
                    COALESCE((SELECT p.status FROM payments p
                              WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), 'pending') AS payment_status,
+                   (SELECT p.transaction_code FROM payments p
+                    WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_transaction_code,
+                   (SELECT p.updated_at FROM payments p
+                    WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_updated_at,
                    o.current_status AS order_status,
                    o.note,
                    o.cancel_reason,
