@@ -2738,26 +2738,6 @@
             }
         },
 
-        async initAuthPage() {
-            const container = document.getElementById('auth-main-container');
-            if (!container || !window.StoreModel) return;
-
-            window.StoreModel.getCustomers();
-            container.textContent = 'Đang kiểm tra tài khoản...';
-            try {
-                const session = await window.StoreModel.refreshCustomerSession();
-                if (session.user) {
-                    this.renderCustomerDashboard(session.user);
-                } else {
-                    this.renderAuthForms('login');
-                }
-            } catch (error) {
-                console.error('Unable to check customer session:', error);
-                this.showToast('Không thể kết nối dịch vụ tài khoản. Vui lòng tải lại trang.', 'error');
-                this.renderAuthForms('login');
-            }
-        },
-
         async handleLoginSubmit(e) {
             if (e) e.preventDefault();
             if (!window.StoreModel) return;
@@ -2816,8 +2796,8 @@
                 return;
             }
 
-            if (password.length < 8 || password.length > 72) {
-                this.showToast('Mật khẩu phải chứa từ 8 đến 72 ký tự!', 'error');
+            if (password.length < 6 || password.length > 72) {
+                this.showToast('Mật khẩu phải chứa từ 6 đến 72 ký tự!', 'error');
                 return;
             }
 
@@ -2828,10 +2808,19 @@
 
             try {
                 const res = await window.StoreModel.registerCustomer({
-                    name, phone: cleanPhone, email, password
+                    name, phone: cleanPhone, email, password, password_confirm: confirmPassword
                 });
                 if (res.success) {
                     this.showToast('Đăng ký thành công. Chào mừng thành viên mới!', 'success');
+                    const params = new URLSearchParams(window.location.search);
+                    const redirect = params.get('redirect');
+                    if (redirect) {
+                        const destination = new URL(redirect, window.location.href);
+                        if (destination.origin === window.location.origin) {
+                            window.location.href = destination.href;
+                            return;
+                        }
+                    }
                     this.renderCustomerDashboard(res.user);
                 } else {
                     this.showToast(res.message || 'Đăng ký thất bại.', 'error');
