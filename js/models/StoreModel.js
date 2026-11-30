@@ -994,16 +994,20 @@
         }
 
         addToCart(product, size, color, quantity = 1) {
-            const cart = this.getCart();
             const chosenSize = size || (product.sizes && product.sizes[0]) || 'M';
             const chosenColor = color || (product.colors && product.colors[0]) || 'Tiêu chuẩn';
-            
+            const stock = Math.max(0, Number(this.getVariantStock(product, chosenSize, chosenColor)) || 0);
+            if (stock <= 0) return false;
+
+            const cart = this.getCart();
+
             const existingIndex = cart.findIndex(item => 
                 item.id === product.id && item.size === chosenSize && item.color === chosenColor
             );
 
             if (existingIndex > -1) {
-                cart[existingIndex].quantity += quantity;
+                const newQuantity = cart[existingIndex].quantity + Math.max(1, quantity);
+                cart[existingIndex].quantity = Math.min(stock, newQuantity);
             } else {
                 cart.push({
                     id: product.id,
@@ -1014,12 +1018,12 @@
                     fallbackImage: product.fallbackImage,
                     size: chosenSize,
                     color: chosenColor,
-                    quantity: quantity
+                    quantity: Math.min(stock, Math.max(1, quantity))
                 });
             }
 
             this.saveCart(cart);
-            return cart;
+            return true;
         }
 
         updateCartQuantity(index, quantity) {
@@ -1028,7 +1032,15 @@
                 if (quantity <= 0) {
                     cart.splice(index, 1);
                 } else {
-                    cart[index].quantity = quantity;
+                    const product = this.getProductById(cart[index].id);
+                    const stock = product
+                        ? Math.max(0, Number(this.getVariantStock(product, cart[index].size, cart[index].color)) || 0)
+                        : quantity;
+                    if (stock <= 0) {
+                        cart.splice(index, 1);
+                    } else {
+                        cart[index].quantity = Math.min(quantity, stock);
+                    }
                 }
                 this.saveCart(cart);
             }

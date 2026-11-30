@@ -559,11 +559,12 @@ class SepayService
             $matchNote = ($isSimulation ? '[Giả lập] ' : '') . "Đã thanh toán {$this->money($transferAmount)} qua {$gateway} (Mã GD: {$refDisplay})";
 
             if ($payment) {
+                $paidPaymentId = (int)$payment['id'];
                 $this->db->prepare(
                     "UPDATE payments SET status = 'paid', transaction_code = :tcode, updated_at = NOW() WHERE id = :pid"
                 )->execute([
                     'tcode' => $refDisplay,
-                    'pid' => (int)$payment['id'],
+                    'pid' => $paidPaymentId,
                 ]);
             } else {
                 $pmId = $this->resolveQrMethodId();
@@ -575,6 +576,17 @@ class SepayService
                     'pmid' => $pmId,
                     'amt' => $expectedAmount,
                     'tcode' => $refDisplay,
+                ]);
+                $paidPaymentId = (int)$this->db->lastInsertId();
+            }
+
+            if ($paidPaymentId > 0) {
+                $this->db->prepare(
+                    "INSERT INTO payment_status_history (payment_id, status, gateway_response)
+                     VALUES (:pid, 'paid', :resp)"
+                )->execute([
+                    'pid' => $paidPaymentId,
+                    'resp' => mb_substr($matchNote, 0, 1000),
                 ]);
             }
 

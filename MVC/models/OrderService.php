@@ -215,6 +215,10 @@ class OrderService
 
     public function createOrderFromCheckout(array $input, ?int $sessionUserId = null): array
     {
+        if ($sessionUserId === null || $sessionUserId <= 0) {
+            throw new InvalidArgumentException('Vui lòng đăng nhập để đặt hàng.');
+        }
+
         $name = trim((string)($input['customerName'] ?? ''));
         $phone = preg_replace('/[^0-9]/', '', (string)($input['customerPhone'] ?? '')) ?? '';
         if (str_starts_with($phone, '84') && strlen($phone) >= 11) {
@@ -988,9 +992,25 @@ class OrderService
                 'id' => (int)$order['id'],
             ]);
 
+            $pendingPayStmt = $this->db->prepare(
+                "SELECT id FROM payments WHERE order_id = :oid AND status = 'pending' ORDER BY id DESC"
+            );
+            $pendingPayStmt->execute(['oid' => (int)$order['id']]);
+            $pendingPayIds = $pendingPayStmt->fetchAll(PDO::FETCH_COLUMN);
+
             $this->db->prepare(
-                "UPDATE payments SET status = 'paid' WHERE order_id = :oid AND status = 'pending'"
+                "UPDATE payments SET status = 'paid', updated_at = NOW() WHERE order_id = :oid AND status = 'pending'"
             )->execute(['oid' => (int)$order['id']]);
+
+            if ($pendingPayIds) {
+                $histPayStmt = $this->db->prepare(
+                    "INSERT INTO payment_status_history (payment_id, status, gateway_response)
+                     VALUES (:pid, 'paid', 'Khách xác nhận nhận hàng (COD)')"
+                );
+                foreach ($pendingPayIds as $pid) {
+                    $histPayStmt->execute(['pid' => (int)$pid]);
+                }
+            }
 
             $customerName = (string)($order['customer_name'] ?: 'Khách hàng');
             $this->logStatusHistory(

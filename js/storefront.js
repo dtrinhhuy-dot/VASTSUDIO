@@ -255,12 +255,29 @@
             }, 3200);
         },
 
+        isCustomerLoggedIn() {
+            return Boolean(window.StoreModel?.getCurrentUser());
+        },
+
+        customerLoginUrl() {
+            const currentPage = `${window.location.pathname.split('/').pop() || 'index.php'}${window.location.search}`;
+            return `auth.php?tab=login&redirect=${encodeURIComponent(currentPage)}`;
+        },
+
+        requireCustomerLogin() {
+            if (this.isCustomerLoggedIn()) return true;
+            window.location.href = this.customerLoginUrl();
+            return false;
+        },
+
         // --- RENDER SINGLE PRODUCT CARD ---
         renderProductCard(product) {
             const isWish = window.StoreModel ? window.StoreModel.isInWishlist(product.id) : false;
             const hasSale = product.originalPrice && product.originalPrice > product.price;
             const discountPercent = hasSale ? Math.round((1 - product.price / product.originalPrice) * 100) : 0;
-            const isLowStock = product.stock <= 5;
+            const stock = Math.max(0, Number(product.stock) || 0);
+            const isOutOfStock = stock === 0;
+            const isLowStock = stock > 0 && stock <= 5;
             const isHot = (product.salesCount || 0) >= 80;
 
             // Color dots
@@ -287,7 +304,9 @@
                         <div class="card-badges">
                             ${hasSale ? `<span class="badge-sale">-${discountPercent}%</span>` : ''}
                             ${isHot ? `<span class="badge-tag-hot">HOT</span>` : ''}
-                            ${isLowStock ? `<span class="badge-low-stock">Chỉ còn ${product.stock}</span>` : ''}
+                            ${isOutOfStock
+                                ? '<span class="badge-out-of-stock">HẾT HÀNG</span>'
+                                : (isLowStock ? `<span class="badge-low-stock">Chỉ còn ${stock}</span>` : '')}
                         </div>
 
                         <button class="card-btn-wishlist ${isWish ? 'active' : ''}" 
@@ -297,12 +316,15 @@
                         </button>
 
                         <div class="card-action-bar">
-                            <button class="btn-card-quickview" onclick="Storefront.openQuickView('${product.id}')">
-                                ${window.ICONS?.eye || ''} Xem nhanh
+                            <button class="btn-card-quickview" onclick="Storefront.openQuickView('${product.id}')"
+                                    title="Xem nhanh" aria-label="Xem nhanh ${this.escapeHtml(product.name)}">
+                                ${window.ICONS?.eye || ''}
                             </button>
-                            <button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')">
-                                ${window.ICONS?.shoppingBag || ''} Thêm giỏ
-                            </button>
+                            ${isOutOfStock
+                                ? `<button class="btn-card-addcart" disabled title="Sản phẩm đã hết hàng">${window.ICONS?.shoppingBag || ''} Hết hàng</button>`
+                                : (this.isCustomerLoggedIn()
+                                    ? `<button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')" title="Thêm vào giỏ hàng">${window.ICONS?.shoppingBag || ''} Thêm giỏ</button>`
+                                    : `<a class="btn-card-addcart" href="${this.customerLoginUrl()}" style="text-decoration:none">Đăng nhập để mua</a>`)}
                         </div>
                     </div>
 
@@ -323,7 +345,9 @@
                             <div class="card-colors-row" title="Màu sắc sẵn có">
                                 ${colorsHtml}
                             </div>
-                            <span class="card-stock-hint">Đã bán ${product.salesCount || 0}</span>
+                            <span class="card-stock-hint ${isOutOfStock ? 'out-of-stock' : ''}">
+                                ${isOutOfStock ? 'Hết hàng' : `Còn ${stock} sản phẩm`}
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -778,6 +802,12 @@
             this.state.pdpQty = 1;
 
             this.renderPDPDetails(product);
+            if (!this.isCustomerLoggedIn() && (Number(product.stock) || 0) > 0) {
+                const purchaseActions = document.getElementById('pdp-purchase-actions');
+                if (purchaseActions) {
+                    purchaseActions.innerHTML = `<a class="btn-pdp-buy-now" href="${this.customerLoginUrl()}" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none">Đăng nhập để đặt hàng</a>`;
+                }
+            }
             this.renderPDPReviews(product.id);
             this.renderPDPRelated(product);
         },
@@ -825,8 +855,14 @@
             if (stockEl) {
                 stockEl.innerHTML = product.stock > 0 
                     ? `<span style="color:var(--store-emerald); font-weight:700;">● Còn hàng (${product.stock} sản phẩm sẵn có)</span>` 
-                    : `<span style="color:var(--store-red); font-weight:700;">● Tạm hết hàng</span>`;
+                    : `<span style="color:var(--store-red); font-weight:700;">● HẾT HÀNG</span>`;
             }
+            const pdpActions = document.querySelectorAll('.btn-pdp-add-cart, .btn-pdp-buy-now');
+            pdpActions.forEach(button => {
+                button.disabled = (Number(product.stock) || 0) <= 0;
+                button.style.opacity = (Number(product.stock) || 0) <= 0 ? '0.58' : '';
+                button.style.cursor = (Number(product.stock) || 0) <= 0 ? 'not-allowed' : '';
+            });
 
             // Price
             const hasSale = product.originalPrice && product.originalPrice > product.price;
@@ -952,6 +988,7 @@
         },
 
         submitPDPAddToCart() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.pdpProduct;
             if (!product || !window.StoreModel) return;
             const maxStock = window.StoreModel.getVariantStock(product, this.state.pdpSelectedSize, this.state.pdpSelectedColor);
@@ -964,18 +1001,23 @@
                 return;
             }
 
-            window.StoreModel.addToCart(
+            const added = window.StoreModel.addToCart(
                 product,
                 this.state.pdpSelectedSize,
                 this.state.pdpSelectedColor,
                 this.state.pdpQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.showToast(`Đã thêm ${this.state.pdpQty}x "${product.name}" vào giỏ hàng`, 'success');
             this.openCart();
         },
 
         submitPDPBuyNow() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.pdpProduct;
             if (!product || !window.StoreModel) return;
             const maxStock = window.StoreModel.getVariantStock(product, this.state.pdpSelectedSize, this.state.pdpSelectedColor);
@@ -984,12 +1026,16 @@
                 return;
             }
 
-            window.StoreModel.addToCart(
+            const added = window.StoreModel.addToCart(
                 product,
                 this.state.pdpSelectedSize,
                 this.state.pdpSelectedColor,
                 this.state.pdpQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.openCheckoutModal();
         },
@@ -1434,6 +1480,35 @@
             }
 
             // Default checkout state
+            if (!this.isCustomerLoggedIn()) {
+                container.innerHTML = `
+                    <div class="checkout-empty-box">
+                        <div class="empty-cart-icon-wrap">
+                            <span data-icon="user" style="font-size:36px;"></span>
+                        </div>
+                        <h2 style="font-family:var(--store-font-heading); margin:0 0 10px; font-size:1.6rem;">Đăng Nhập Để Đặt Hàng</h2>
+                        <p style="color:var(--text-secondary); margin:0 0 28px; font-size:0.95rem; max-width:440px; margin-inline:auto;">
+                            Bạn có thể xem sản phẩm khi chưa đăng nhập. Vui lòng đăng nhập hoặc tạo tài khoản để tiến hành thanh toán đơn hàng.
+                        </p>
+                        <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+                            <a href="${this.customerLoginUrl()}" class="btn-hero-primary" style="display:inline-flex; align-items:center; gap:8px; padding:14px 28px; text-decoration:none;">
+                                <span>Đăng Nhập / Đăng Ký</span>
+                            </a>
+                            <a href="products.php" class="btn-hero-outline" style="display:inline-flex; align-items:center; gap:8px; padding:14px 24px; text-decoration:none;">
+                                <span>Tiếp Tục Xem Sản Phẩm</span>
+                            </a>
+                        </div>
+                    </div>
+                `;
+                if (window.ICONS) {
+                    container.querySelectorAll('[data-icon]').forEach(el => {
+                        const iconName = el.getAttribute('data-icon');
+                        if (window.ICONS[iconName]) el.innerHTML = window.ICONS[iconName];
+                    });
+                }
+                return;
+            }
+
             if (!this.state.checkoutShipping) this.state.checkoutShipping = 'standard';
             if (!this.state.checkoutPayment) this.state.checkoutPayment = 'QR';
 
@@ -1509,39 +1584,18 @@
                                            value="${savedCustomer.email || ''}">
                                 </div>
 
-                                <div class="form-group-3col">
+                                <div class="form-group-2col">
                                     <div>
                                         <label class="checkout-label">Tỉnh / Thành phố <span class="required">*</span></label>
                                         <select id="checkout-city" class="checkout-select" required onchange="Storefront.handleCityChange(this.value)">
                                             <option value="">-- Chọn Tỉnh/TP --</option>
-                                            <option value="Hà Nội" ${savedCustomer.city === 'Hà Nội' ? 'selected' : ''}>Hà Nội</option>
-                                            <option value="TP. Hồ Chí Minh" ${savedCustomer.city === 'TP. Hồ Chí Minh' ? 'selected' : ''}>TP. Hồ Chí Minh</option>
-                                            <option value="Đà Nẵng" ${savedCustomer.city === 'Đà Nẵng' ? 'selected' : ''}>Đà Nẵng</option>
-                                            <option value="Hải Phòng" ${savedCustomer.city === 'Hải Phòng' ? 'selected' : ''}>Hải Phòng</option>
-                                            <option value="Cần Thơ" ${savedCustomer.city === 'Cần Thơ' ? 'selected' : ''}>Cần Thơ</option>
-                                            <option value="Bình Dương" ${savedCustomer.city === 'Bình Dương' ? 'selected' : ''}>Bình Dương</option>
-                                            <option value="Đồng Nai" ${savedCustomer.city === 'Đồng Nai' ? 'selected' : ''}>Đồng Nai</option>
-                                            <option value="Quảng Ninh" ${savedCustomer.city === 'Quảng Ninh' ? 'selected' : ''}>Quảng Ninh</option>
-                                            <option value="Bắc Ninh" ${savedCustomer.city === 'Bắc Ninh' ? 'selected' : ''}>Bắc Ninh</option>
-                                            <option value="Khánh Hòa" ${savedCustomer.city === 'Khánh Hòa' ? 'selected' : ''}>Khánh Hòa</option>
-                                            <option value="Lâm Đồng" ${savedCustomer.city === 'Lâm Đồng' ? 'selected' : ''}>Lâm Đồng</option>
-                                            <option value="Thừa Thiên Huế" ${savedCustomer.city === 'Thừa Thiên Huế' ? 'selected' : ''}>Thừa Thiên Huế</option>
-                                            <option value="Nghệ An" ${savedCustomer.city === 'Nghệ An' ? 'selected' : ''}>Nghệ An</option>
-                                            <option value="Thanh Hóa" ${savedCustomer.city === 'Thanh Hóa' ? 'selected' : ''}>Thanh Hóa</option>
-                                            <option value="Khác">Tỉnh thành khác</option>
                                         </select>
                                     </div>
                                     <div>
-                                        <label class="checkout-label">Quận / Huyện <span class="required">*</span></label>
-                                        <input type="text" id="checkout-district" class="checkout-input" 
-                                               placeholder="Quận / Huyện" 
-                                               value="${savedCustomer.district || ''}" required>
-                                    </div>
-                                    <div>
                                         <label class="checkout-label">Phường / Xã <span class="required">*</span></label>
-                                        <input type="text" id="checkout-ward" class="checkout-input" 
-                                               placeholder="Phường / Xã" 
-                                               value="${savedCustomer.ward || ''}" required>
+                                        <select id="checkout-ward" class="checkout-select" required disabled>
+                                            <option value="">-- Chọn Tỉnh/TP trước --</option>
+                                        </select>
                                     </div>
                                 </div>
 
@@ -1764,6 +1818,7 @@
             `;
 
             this.updateCheckoutSummary();
+            this.loadCheckoutProvinces(savedCustomer);
 
             // Refresh icons
             if (window.ICONS) {
@@ -2022,25 +2077,148 @@
             this.updateCheckoutSummary();
         },
 
-        handleCityChange(city) {
-            // Optional hook for city specific adjustments
+        normalizeAddressName(name) {
+            return (name || '')
+                .replace(/^(Thành phố|Tỉnh|TP\.?|Thị xã)\s+/iu, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+        },
+
+        async loadCheckoutProvinces(savedCustomer) {
+            const citySelect = document.getElementById('checkout-city');
+            if (!citySelect) return;
+
+            try {
+                const response = await fetch('https://provinces.open-api.vn/api/v2/p/');
+                if (!response.ok) throw new Error('Không thể tải danh sách tỉnh/thành');
+                const provinces = await response.json();
+
+                provinces.forEach(province => {
+                    const option = document.createElement('option');
+                    option.value = String(province.code);
+                    option.textContent = province.name;
+                    citySelect.appendChild(option);
+                });
+
+                const savedCity = savedCustomer?.city || '';
+                const savedNormalizedCity = this.normalizeAddressName(savedCity);
+                const savedProvince = provinces.find(province =>
+                    province.name === savedCity ||
+                    this.normalizeAddressName(province.name) === savedNormalizedCity
+                );
+
+                if (savedProvince) {
+                    citySelect.value = String(savedProvince.code);
+                    await this.handleCityChange(savedProvince.code, savedCustomer?.ward || '');
+                }
+            } catch (error) {
+                const fallbackCities = [
+                    'Hà Nội', 'TP. Hồ Chí Minh', 'Đà Nẵng', 'Hải Phòng', 'Cần Thơ',
+                    'Bình Dương', 'Đồng Nai', 'Quảng Ninh', 'Bắc Ninh', 'Khánh Hòa',
+                    'Lâm Đồng', 'Thừa Thiên Huế', 'Nghệ An', 'Thanh Hóa'
+                ];
+                fallbackCities.forEach(cName => {
+                    const option = document.createElement('option');
+                    option.value = cName;
+                    option.textContent = cName;
+                    citySelect.appendChild(option);
+                });
+                const savedCity = savedCustomer?.city || '';
+                if (savedCity && fallbackCities.includes(savedCity)) {
+                    citySelect.value = savedCity;
+                }
+                const wardEl = document.getElementById('checkout-ward');
+                if (wardEl && wardEl.tagName === 'SELECT') {
+                    const wardInput = document.createElement('input');
+                    wardInput.type = 'text';
+                    wardInput.id = 'checkout-ward';
+                    wardInput.className = 'checkout-input';
+                    wardInput.placeholder = 'Nhập Phường / Xã';
+                    wardInput.required = true;
+                    wardInput.value = savedCustomer?.ward || '';
+                    wardEl.replaceWith(wardInput);
+                }
+            }
+        },
+
+        async handleCityChange(provinceCode, savedWard = '') {
+            const wardEl = document.getElementById('checkout-ward');
+            if (!wardEl || wardEl.tagName !== 'SELECT') return;
+
+            wardEl.disabled = true;
+            wardEl.innerHTML = '<option value="">-- Đang tải Phường/Xã --</option>';
+
+            if (!provinceCode) {
+                wardEl.innerHTML = '<option value="">-- Chọn Tỉnh/TP trước --</option>';
+                return;
+            }
+
+            if (!/^\d+$/.test(String(provinceCode))) {
+                const wardInput = document.createElement('input');
+                wardInput.type = 'text';
+                wardInput.id = 'checkout-ward';
+                wardInput.className = 'checkout-input';
+                wardInput.placeholder = 'Nhập Phường / Xã';
+                wardInput.required = true;
+                wardInput.value = savedWard || '';
+                wardEl.replaceWith(wardInput);
+                return;
+            }
+
+            try {
+                const response = await fetch(`https://provinces.open-api.vn/api/v2/p/${provinceCode}?depth=2`);
+                if (!response.ok) throw new Error('Không thể tải danh sách phường/xã');
+                const province = await response.json();
+                const wards = province.wards || [];
+
+                wardEl.innerHTML = '<option value="">-- Chọn Phường/Xã --</option>';
+                wards.forEach(ward => {
+                    const option = document.createElement('option');
+                    option.value = ward.name;
+                    option.textContent = ward.name;
+                    wardEl.appendChild(option);
+                });
+
+                if (savedWard) {
+                    const savedNormalizedWard = this.normalizeAddressName(savedWard);
+                    const matchedWard = wards.find(ward =>
+                        ward.name === savedWard ||
+                        this.normalizeAddressName(ward.name) === savedNormalizedWard
+                    );
+                    if (matchedWard) wardEl.value = matchedWard.name;
+                }
+
+                wardEl.disabled = false;
+            } catch (error) {
+                const wardInput = document.createElement('input');
+                wardInput.type = 'text';
+                wardInput.id = 'checkout-ward';
+                wardInput.className = 'checkout-input';
+                wardInput.placeholder = 'Nhập Phường / Xã';
+                wardInput.required = true;
+                wardInput.value = savedWard || '';
+                wardEl.replaceWith(wardInput);
+            }
         },
 
         async submitCheckoutPage(e) {
             if (e) e.preventDefault();
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel) return;
 
             const name = document.getElementById('checkout-fullname')?.value.trim();
             const phone = document.getElementById('checkout-phone')?.value.trim();
             const email = document.getElementById('checkout-email')?.value.trim();
-            const city = document.getElementById('checkout-city')?.value.trim();
-            const district = document.getElementById('checkout-district')?.value.trim();
-            const ward = document.getElementById('checkout-ward')?.value.trim();
+            const citySelect = document.getElementById('checkout-city');
+            const wardEl = document.getElementById('checkout-ward');
+            const city = citySelect?.selectedOptions?.[0]?.textContent?.trim() || '';
+            const ward = wardEl?.value?.trim() || '';
             const addressDetail = document.getElementById('checkout-address-detail')?.value.trim();
             const note = document.getElementById('checkout-notes')?.value.trim();
             const saveInfo = document.getElementById('checkout-save-info')?.checked;
 
-            if (!name || !phone || !city || !district || !ward || !addressDetail) {
+            if (!name || !phone || !citySelect?.value || !ward || !addressDetail) {
                 this.showToast('Vui lòng điền đầy đủ các thông tin bắt buộc (*)!', 'error');
                 return;
             }
@@ -2062,7 +2240,7 @@
                 return;
             }
 
-            const fullAddress = `${addressDetail}, Phường/Xã ${ward}, Quận/Huyện ${district}, ${city}`;
+            const fullAddress = `${addressDetail}, ${ward}, ${city}`;
             const shippingMethodName = this.state.checkoutShipping === 'express'
                 ? 'Giao Hỏa Tốc Express (2-4 giờ)'
                 : 'Giao Tiêu Chuẩn (2-3 ngày)';
@@ -2099,7 +2277,7 @@
 
                 if (saveInfo) {
                     localStorage.setItem('vast_customer_info', JSON.stringify({
-                        name, phone: cleanPhone, email, city, district, ward, addressDetail, note
+                        name, phone: cleanPhone, email, city, ward, addressDetail, note
                     }));
                 }
 
@@ -2955,9 +3133,11 @@
                             <span style="font-family:var(--store-font-heading); font-size:0.95rem; font-weight:800;">${this.formatMoney(item.price)}</span>
                             
                             <div style="display:flex; gap:8px; margin-top:4px;">
-                                <button class="btn-card-addcart" style="padding:6px 12px; font-size:0.75rem;" onclick="Storefront.quickAddToCart('${item.id}'); Storefront.closeWishlist();">
-                                    Thêm giỏ
-                                </button>
+                                ${(Number(item.stock) || 0) <= 0
+                                    ? `<button class="btn-card-addcart" style="padding:6px 12px; font-size:0.75rem;" disabled>Hết hàng</button>`
+                                    : (this.isCustomerLoggedIn()
+                                        ? `<button class="btn-card-addcart" style="padding:6px 12px; font-size:0.75rem;" onclick="Storefront.quickAddToCart('${item.id}'); Storefront.closeWishlist();">Thêm giỏ</button>`
+                                        : `<a class="btn-card-addcart" href="${this.customerLoginUrl()}" style="padding:6px 12px;font-size:0.75rem;text-decoration:none">Đăng nhập để mua</a>`)}
                                 <button class="cart-item-delete" onclick="Storefront.toggleWishlist('${item.id}'); Storefront.renderWishlistDrawer();" title="Xóa khỏi yêu thích">
                                     Xóa
                                 </button>
@@ -2985,6 +3165,7 @@
         },
 
         quickAddToCart(productId) {
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel) return;
             const product = window.StoreModel.getProductById(productId);
             if (!product) return;
@@ -3164,6 +3345,7 @@
 
         // --- CHECKOUT MODAL LOGIC ---
         openCheckoutModal() {
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel || window.StoreModel.getCartCount() === 0) {
                 this.showToast('Giỏ hàng của bạn đang trống!', 'error');
                 return;
@@ -3183,6 +3365,7 @@
 
         submitOrderForm(e) {
             if (e) e.preventDefault();
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel) return;
 
             const name = document.getElementById('checkout-name')?.value.trim();
@@ -3386,17 +3569,23 @@
 
                     <div class="quickview-stock-hint" id="qv-stock-status">Đang kiểm tra tồn kho...</div>
 
-                    <div style="display:flex; gap:12px; align-items:center; margin-top:4px;">
-                        <div class="qty-control" style="height:44px;">
-                            <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(-1)">-</button>
-                            <span class="qty-value" id="qv-qty-display" style="width:40px; font-size:0.95rem;">1</span>
-                            <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(1)">+</button>
-                        </div>
+                    ${this.isCustomerLoggedIn() ? `
+                        <div style="display:flex; gap:12px; align-items:center; margin-top:4px;">
+                            <div class="qty-control" style="height:44px;">
+                                <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(-1)">-</button>
+                                <span class="qty-value" id="qv-qty-display" style="width:40px; font-size:0.95rem;">1</span>
+                                <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(1)">+</button>
+                            </div>
 
-                        <button type="button" id="qv-add-cart-btn" class="btn-hero-primary" onclick="Storefront.submitQuickViewAddToCart()" style="flex:1; justify-content:center; padding:12px 20px;">
-                            ${window.ICONS?.shoppingBag || ''} Thêm Vào Giỏ
-                        </button>
-                    </div>
+                            <button type="button" id="qv-add-cart-btn" class="btn-hero-primary" onclick="Storefront.submitQuickViewAddToCart()" style="flex:1; justify-content:center; padding:12px 20px;">
+                                ${window.ICONS?.shoppingBag || ''} Thêm Vào Giỏ
+                            </button>
+                        </div>
+                    ` : `
+                        <a class="btn-hero-primary" href="${this.customerLoginUrl()}" style="display:flex;justify-content:center;text-decoration:none;padding:12px 20px;margin-top:4px">
+                            Đăng nhập để đặt hàng
+                        </a>
+                    `}
 
                     <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px dashed var(--border-color); padding-top:10px; margin-top:4px;">
                         <a href="product-detail.php?id=${encodeURIComponent(product.id)}" style="color:var(--text-primary); font-size:0.85rem; font-weight:700; text-decoration:underline;">
@@ -3519,6 +3708,7 @@
         },
 
         submitQuickViewAddToCart() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.quickViewProduct;
             if (!product || !window.StoreModel) return;
             const maxStock = window.StoreModel.getVariantStock(product, this.state.selectedSize, this.state.selectedColor);
@@ -3531,12 +3721,16 @@
                 return;
             }
 
-            window.StoreModel.addToCart(
+            const added = window.StoreModel.addToCart(
                 product,
                 this.state.selectedSize,
                 this.state.selectedColor,
                 this.state.quickViewQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.closeQuickView();
             this.showToast(`Đã thêm ${this.state.quickViewQty}x "${product.name}" vào giỏ hàng`, 'success');

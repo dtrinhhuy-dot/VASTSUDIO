@@ -83,7 +83,7 @@ include __DIR__ . '/../partials/header.php';
                     </div>
 
                     <!-- Quantity & Action Buttons -->
-                    <div style="display: flex; gap: 14px; align-items: center; margin-top: 6px;">
+                    <div id="pdp-purchase-actions" style="display: flex; gap: 14px; align-items: center; margin-top: 6px;">
                         <div class="qty-control" style="height: 52px;">
                             <button class="qty-btn" style="width: 42px; height: 52px; font-size: 1rem;" onclick="Storefront.adjustPDPQty(-1)">-</button>
                             <span class="qty-value" id="pdp-qty-display" style="width: 46px; font-size: 1.05rem;">1</span>
