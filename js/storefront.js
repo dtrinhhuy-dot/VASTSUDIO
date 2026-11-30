@@ -188,6 +188,19 @@
             return (num || 0).toLocaleString('vi-VN') + ' ₫';
         },
 
+        getProductImageForColor(product, color) {
+            if (!product) return '';
+            if (product.colorImages && typeof product.colorImages === 'object') {
+                if (product.colorImages[color]) return product.colorImages[color];
+                const normalized = String(color || '').toLowerCase();
+                const match = Object.entries(product.colorImages).find(([name]) =>
+                    String(name).toLowerCase() === normalized
+                );
+                if (match) return match[1];
+            }
+            return product.image || product.fallbackImage || '';
+        },
+
         escapeHtml(value) {
             return String(value ?? '').replace(/[&<>"']/g, character => ({
                 '&': '&amp;',
@@ -823,17 +836,19 @@
             // Gallery
             const mainImg = document.getElementById('pdp-main-img');
             if (mainImg) {
-                mainImg.src = product.image;
+                mainImg.src = this.getProductImageForColor(product, this.state.pdpSelectedColor);
                 mainImg.onerror = () => { mainImg.src = product.fallbackImage || ''; };
             }
 
             const thumbsContainer = document.getElementById('pdp-thumbs-container');
             if (thumbsContainer) {
-                const galleryImages = [
+                const selectedColorImage = this.getProductImageForColor(product, this.state.pdpSelectedColor);
+                const galleryImages = Array.from(new Set([
+                    selectedColorImage,
+                    ...(Array.isArray(product.gallery) ? product.gallery : []),
                     product.image,
-                    'https://images.unsplash.com/photo-1509631179647-0177331693ae?w=600&auto=format&fit=crop&q=80',
-                    'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=600&auto=format&fit=crop&q=80'
-                ];
+                    product.fallbackImage
+                ].filter(Boolean)));
                 thumbsContainer.innerHTML = galleryImages.map((img, i) => `
                     <div class="pdp-thumb-item ${i === 0 ? 'active' : ''}" onclick="Storefront.changePDPImage('${img}', this)">
                         <img src="${img}" alt="${product.name} Thumbnail">
@@ -926,7 +941,9 @@
 
         changePDPImage(src, thumbEl) {
             const mainImg = document.getElementById('pdp-main-img');
-            if (mainImg) mainImg.src = src;
+            if (mainImg) {
+                mainImg.src = src;
+            }
 
             document.querySelectorAll('.pdp-thumb-item').forEach(t => t.classList.remove('active'));
             if (thumbEl) thumbEl.classList.add('active');
@@ -951,23 +968,11 @@
 
             btn.parentElement.querySelectorAll('.quickview-pill-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
-            this.syncPDPVariantStock();
-        },
 
-        syncPDPVariantStock() {
             const product = this.state.pdpProduct;
-            if (!product || !window.StoreModel) return;
-            const stock = window.StoreModel.getVariantStock(product, this.state.pdpSelectedSize, this.state.pdpSelectedColor);
-            const stockEl = document.getElementById('pdp-stock-status');
-            if (stockEl) {
-                stockEl.innerHTML = stock > 0
-                    ? `<span style="color:var(--store-emerald); font-weight:700;">● Còn ${stock} sản phẩm (Size ${this.state.pdpSelectedSize} • ${this.state.pdpSelectedColor})</span>`
-                    : `<span style="color:var(--store-red); font-weight:700;">● Tạm hết hàng phân loại này</span>`;
-            }
-            if (stock > 0 && this.state.pdpQty > stock) {
-                this.state.pdpQty = stock;
-                const display = document.getElementById('pdp-qty-display');
-                if (display) display.textContent = this.state.pdpQty;
+            if (product) {
+                const colorImage = this.getProductImageForColor(product, color);
+                if (colorImage) this.changePDPImage(colorImage, null);
             }
         },
 
@@ -2049,7 +2054,7 @@
             `;
 
             this.updateCheckoutSummary();
-            this.loadCheckoutProvinces(savedCustomer);
+            this.loadProvinceOptions(savedCustomer.city || '', savedCustomer.ward || '');
 
             // Refresh icons
             if (window.ICONS) {
@@ -2325,128 +2330,62 @@
             this.updateCheckoutSummary();
         },
 
-        normalizeAddressName(name) {
-            return (name || '')
-                .replace(/^(Thành phố|Tỉnh|TP\.?|Thị xã)\s+/iu, '')
-                .replace(/\s+/g, ' ')
-                .trim()
-                .toLowerCase();
+        handleCityChange(city) {
+            this.loadWardOptions(city);
         },
 
-        async loadCheckoutProvinces(savedCustomer) {
+        async loadProvinceOptions(selectedCity = '', selectedWard = '') {
             const citySelect = document.getElementById('checkout-city');
             if (!citySelect) return;
 
             try {
-                const response = await fetch('https://provinces.open-api.vn/api/v2/p/');
-                if (!response.ok) throw new Error('Không thể tải danh sách tỉnh/thành');
+                const response = await fetch('https://provinces.open-api.vn/api/p/');
+                if (!response.ok) throw new Error('Province API unavailable');
                 const provinces = await response.json();
-
-                provinces.forEach(province => {
-                    const option = document.createElement('option');
-                    option.value = String(province.code);
-                    option.textContent = province.name;
-                    citySelect.appendChild(option);
-                });
-
-                const savedCity = savedCustomer?.city || '';
-                const savedNormalizedCity = this.normalizeAddressName(savedCity);
-                const savedProvince = provinces.find(province =>
-                    province.name === savedCity ||
-                    this.normalizeAddressName(province.name) === savedNormalizedCity
-                );
-
-                if (savedProvince) {
-                    citySelect.value = String(savedProvince.code);
-                    await this.handleCityChange(savedProvince.code, savedCustomer?.ward || '');
+                citySelect.innerHTML = '<option value="">-- Chọn Tỉnh/TP --</option>' +
+                    provinces.map(province => {
+                        const selected = province.name === selectedCity ? ' selected' : '';
+                        return `<option value="${this.escapeHtml(province.name)}" data-code="${province.code}"${selected}>${this.escapeHtml(province.name)}</option>`;
+                    }).join('');
+                if (selectedCity) {
+                    await this.loadWardOptions(selectedCity, selectedWard);
                 }
             } catch (error) {
-                const fallbackCities = [
-                    'Hà Nội', 'TP. Hồ Chí Minh', 'Đà Nẵng', 'Hải Phòng', 'Cần Thơ',
-                    'Bình Dương', 'Đồng Nai', 'Quảng Ninh', 'Bắc Ninh', 'Khánh Hòa',
-                    'Lâm Đồng', 'Thừa Thiên Huế', 'Nghệ An', 'Thanh Hóa'
-                ];
-                fallbackCities.forEach(cName => {
-                    const option = document.createElement('option');
-                    option.value = cName;
-                    option.textContent = cName;
-                    citySelect.appendChild(option);
-                });
-                const savedCity = savedCustomer?.city || '';
-                if (savedCity && fallbackCities.includes(savedCity)) {
-                    citySelect.value = savedCity;
-                }
-                const wardEl = document.getElementById('checkout-ward');
-                if (wardEl && wardEl.tagName === 'SELECT') {
-                    const wardInput = document.createElement('input');
-                    wardInput.type = 'text';
-                    wardInput.id = 'checkout-ward';
-                    wardInput.className = 'checkout-input';
-                    wardInput.placeholder = 'Nhập Phường / Xã';
-                    wardInput.required = true;
-                    wardInput.value = savedCustomer?.ward || '';
-                    wardEl.replaceWith(wardInput);
-                }
+                citySelect.innerHTML = '<option value="">Không tải được danh sách tỉnh/thành</option>';
+                this.showToast('Không tải được danh sách tỉnh/thành. Kiểm tra kết nối mạng!', 'error');
             }
         },
 
-        async handleCityChange(provinceCode, savedWard = '') {
-            const wardEl = document.getElementById('checkout-ward');
-            if (!wardEl || wardEl.tagName !== 'SELECT') return;
+        async loadWardOptions(cityName, selectedWard = '') {
+            const citySelect = document.getElementById('checkout-city');
+            const wardSelect = document.getElementById('checkout-ward');
+            if (!citySelect || !wardSelect) return;
 
-            wardEl.disabled = true;
-            wardEl.innerHTML = '<option value="">-- Đang tải Phường/Xã --</option>';
-
-            if (!provinceCode) {
-                wardEl.innerHTML = '<option value="">-- Chọn Tỉnh/TP trước --</option>';
+            const cityOption = Array.from(citySelect.options).find(option => option.value === cityName);
+            if (!cityOption?.dataset.code) {
+                wardSelect.innerHTML = '<option value="">-- Chọn Tỉnh/TP trước --</option>';
+                wardSelect.disabled = true;
                 return;
             }
 
-            if (!/^\d+$/.test(String(provinceCode))) {
-                const wardInput = document.createElement('input');
-                wardInput.type = 'text';
-                wardInput.id = 'checkout-ward';
-                wardInput.className = 'checkout-input';
-                wardInput.placeholder = 'Nhập Phường / Xã';
-                wardInput.required = true;
-                wardInput.value = savedWard || '';
-                wardEl.replaceWith(wardInput);
-                return;
-            }
+            wardSelect.disabled = true;
+            wardSelect.innerHTML = '<option value="">-- Đang tải danh sách xã/phường --</option>';
 
             try {
-                const response = await fetch(`https://provinces.open-api.vn/api/v2/p/${provinceCode}?depth=2`);
-                if (!response.ok) throw new Error('Không thể tải danh sách phường/xã');
+                const response = await fetch(`https://provinces.open-api.vn/api/p/${cityOption.dataset.code}?depth=3`);
+                if (!response.ok) throw new Error('Ward API unavailable');
                 const province = await response.json();
-                const wards = province.wards || [];
-
-                wardEl.innerHTML = '<option value="">-- Chọn Phường/Xã --</option>';
-                wards.forEach(ward => {
-                    const option = document.createElement('option');
-                    option.value = ward.name;
-                    option.textContent = ward.name;
-                    wardEl.appendChild(option);
-                });
-
-                if (savedWard) {
-                    const savedNormalizedWard = this.normalizeAddressName(savedWard);
-                    const matchedWard = wards.find(ward =>
-                        ward.name === savedWard ||
-                        this.normalizeAddressName(ward.name) === savedNormalizedWard
-                    );
-                    if (matchedWard) wardEl.value = matchedWard.name;
-                }
-
-                wardEl.disabled = false;
+                const wards = (province.districts || []).flatMap(district => district.wards || []);
+                wardSelect.innerHTML = '<option value="">-- Chọn Phường/Xã --</option>' +
+                    wards.map(ward => {
+                        const selected = ward.name === selectedWard ? ' selected' : '';
+                        return `<option value="${this.escapeHtml(ward.name)}"${selected}>${this.escapeHtml(ward.name)}</option>`;
+                    }).join('');
+                wardSelect.disabled = wards.length === 0;
             } catch (error) {
-                const wardInput = document.createElement('input');
-                wardInput.type = 'text';
-                wardInput.id = 'checkout-ward';
-                wardInput.className = 'checkout-input';
-                wardInput.placeholder = 'Nhập Phường / Xã';
-                wardInput.required = true;
-                wardInput.value = savedWard || '';
-                wardEl.replaceWith(wardInput);
+                wardSelect.innerHTML = '<option value="">Không tải được danh sách xã/phường</option>';
+                wardSelect.disabled = true;
+                this.showToast('Không tải được danh sách xã/phường!', 'error');
             }
         },
 
@@ -2458,15 +2397,13 @@
             const name = document.getElementById('checkout-fullname')?.value.trim();
             const phone = document.getElementById('checkout-phone')?.value.trim();
             const email = document.getElementById('checkout-email')?.value.trim();
-            const citySelect = document.getElementById('checkout-city');
-            const wardEl = document.getElementById('checkout-ward');
-            const city = citySelect?.selectedOptions?.[0]?.textContent?.trim() || '';
-            const ward = wardEl?.value?.trim() || '';
+            const city = document.getElementById('checkout-city')?.value.trim();
+            const ward = document.getElementById('checkout-ward')?.value.trim();
             const addressDetail = document.getElementById('checkout-address-detail')?.value.trim();
             const note = document.getElementById('checkout-notes')?.value.trim();
             const saveInfo = document.getElementById('checkout-save-info')?.checked;
 
-            if (!name || !phone || !citySelect?.value || !ward || !addressDetail) {
+            if (!name || !phone || !city || !ward || !addressDetail) {
                 this.showToast('Vui lòng điền đầy đủ các thông tin bắt buộc (*)!', 'error');
                 return;
             }
@@ -2501,27 +2438,13 @@
                 submitBtn.textContent = 'Đang tạo đơn hàng...';
             }
 
-            try {
-                const response = await fetch('api.php?action=checkout_create', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        customerName: name,
-                        customerPhone: cleanPhone,
-                        customerEmail: email,
-                        shippingAddress: fullAddress,
-                        shippingType: this.state.checkoutShipping || 'standard',
-                        shippingMethod: shippingMethodName,
-                        paymentCode: paymentCode,
-                        couponCode: this.state.appliedCoupon ? this.state.appliedCoupon.code : '',
-                        note: note,
-                        items: cart
-                    })
-                });
-                const payload = await response.json();
-                if (!response.ok || !payload.ok || !payload.order) {
-                    throw new Error(payload.message || 'Không thể tạo đơn hàng.');
-                }
+            const total = Math.max(0, subtotal - discount + shippingFee);
+            const fullAddress = `${addressDetail}, ${ward}, ${city}`;
+
+            let paymentMethodName = 'COD (Thanh toán khi nhận hàng)';
+            if (this.state.checkoutPayment === 'QR') paymentMethodName = 'Chuyển khoản VietQR (Vietcombank)';
+            else if (this.state.checkoutPayment === 'MOMO') paymentMethodName = 'Ví điện tử MoMo';
+            else if (this.state.checkoutPayment === 'CARD') paymentMethodName = 'Thẻ tín dụng Quốc tế (Visa/Mastercard)';
 
                 if (saveInfo) {
                     localStorage.setItem('vast_customer_info', JSON.stringify({
@@ -2529,8 +2452,71 @@
                     }));
                 }
 
-                window.StoreModel.clearCart();
-                this.state.appliedCoupon = null;
+            const submitButton = document.getElementById('btn-submit-checkout');
+            if (submitButton) {
+                submitButton.disabled = true;
+                submitButton.innerHTML = '<span>Đang tạo đơn hàng...</span>';
+            }
+
+            let newOrder;
+            try {
+                const response = await fetch('api.php?action=checkout_create', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json'
+                    },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        customerName: name,
+                        customerPhone: cleanPhone,
+                        customerEmail: email,
+                        city,
+                        ward,
+                        addressDetail,
+                        shippingAddress: fullAddress,
+                        shippingMethod: shippingMethodName,
+                        shippingType: this.state.checkoutShipping,
+                        paymentCode: this.state.checkoutPayment,
+                        paymentMethod: paymentMethodName,
+                        note,
+                        items: cart,
+                        subtotal,
+                        shippingFee,
+                        discount,
+                        couponCode,
+                        total
+                    })
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) {
+                    throw new Error(result.message || 'Không thể tạo đơn hàng.');
+                }
+                newOrder = window.StoreModel.createOrder({
+                    id: result.order.id,
+                    customerName: name,
+                    customerPhone: cleanPhone,
+                    customerEmail: email,
+                    shippingAddress: fullAddress,
+                    shippingMethod: shippingMethodName,
+                    note,
+                    items: cart,
+                    subtotal,
+                    shippingFee,
+                    discount,
+                    couponCode,
+                    total,
+                    paymentMethod: paymentMethodName,
+                    paymentStatus: 'pending'
+                });
+            } catch (error) {
+                if (submitButton) {
+                    submitButton.disabled = false;
+                    submitButton.innerHTML = '<span>Xác Nhận Đặt Hàng</span><span data-icon="arrowRight"></span>';
+                }
+                this.showToast(error.message || 'Không thể tạo đơn hàng. Vui lòng thử lại!', 'error');
+                return;
+            }
 
                 this.renderCheckoutOrderView(payload.order, fullAddress);
                 if (this.shouldShowPaymentStep(payload.order)) {
@@ -3971,21 +3957,10 @@
 
             dialog.innerHTML = `
                 <button class="quickview-close-btn" onclick="Storefront.closeQuickView()">×</button>
-
-                <div class="quickview-media-col">
-                    <div class="quickview-media">
-                        <img id="qv-main-img" src="${gallery[0] || product.image}" alt="${product.name}"
-                             onerror="this.onerror=null; this.src='${product.fallbackImage || ''}'">
-                    </div>
-                    ${gallery.length > 1 ? `
-                        <div class="quickview-thumbs">
-                            ${gallery.map((src, i) => `
-                                <button type="button" class="quickview-thumb-btn ${i === 0 ? 'active' : ''}" onclick="Storefront.switchQuickViewImage('${src}', this)">
-                                    <img src="${src}" alt="${product.name}">
-                                </button>
-                            `).join('')}
-                        </div>
-                    ` : ''}
+                
+                <div class="quickview-media">
+                    <img src="${this.getProductImageForColor(product, this.state.selectedColor)}" alt="${product.name}"
+                         onerror="this.onerror=null; this.src='${product.fallbackImage || ''}'">
                 </div>
 
                 <div class="quickview-body">
@@ -4131,17 +4106,17 @@
             this.state.selectedColor = color;
             const label = document.getElementById('qv-selected-color-label');
             if (label) label.textContent = color;
+            btn.parentElement.querySelectorAll('.quickview-pill-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
 
-            const currentComboStock = window.StoreModel.getVariantStock(product, this.state.selectedSize, color);
-            if (currentComboStock <= 0) {
-                const availSize = (product.sizes || []).find(s => window.StoreModel.getVariantStock(product, s, color) > 0);
-                if (availSize) {
-                    this.state.selectedSize = availSize;
-                    const sLabel = document.getElementById('qv-selected-size-label');
-                    if (sLabel) sLabel.textContent = availSize;
+            const product = this.state.quickViewProduct;
+            if (product) {
+                const media = document.querySelector('.quickview-media img');
+                const colorImage = this.getProductImageForColor(product, color);
+                if (media && colorImage) {
+                    media.src = colorImage;
                 }
             }
-            this.renderQuickViewVariants();
         },
 
         adjustQuickViewQty(delta) {

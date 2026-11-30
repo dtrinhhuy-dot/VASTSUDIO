@@ -20,15 +20,56 @@
         THEME: 'vast_theme_v1'
     };
 
-    function createFashionPlaceholder(label, bg = '#18181b', fg = '#a1a1aa') {
+    function createFashionPlaceholder(label, bg = '#18181b', fg = '#a1a1aa', category = '') {
+        const categoryName = String(category).toLowerCase();
+        let shape = `<path d="M140 170 L200 145 L260 170 L290 230 L250 250 L238 210 L238 430 L162 430 L162 210 L150 250 L110 230 Z" fill="#27272a"/>`;
+        if (categoryName.includes('quần')) {
+            shape = `<path d="M145 155 L255 155 L270 430 L215 430 L200 300 L185 430 L130 430 Z" fill="#27272a"/><path d="M145 155 L255 155" fill="none" stroke="#52525b" stroke-width="12"/>`;
+        } else if (categoryName.includes('phụ kiện') && /mũ|nón|cap|hat/i.test(label)) {
+            shape = `<path d="M112 278 C112 205, 288 205, 288 278 L288 300 C250 320, 150 320, 112 300 Z" fill="#27272a"/><path d="M288 282 C342 282, 356 315, 300 318 L288 300 Z" fill="#52525b"/>`;
+        } else if (categoryName.includes('phụ kiện') && /túi|bag|pouch|tote/i.test(label)) {
+            shape = `<path d="M125 230 C125 180, 275 180, 275 230 L295 420 L105 420 Z" fill="#27272a"/><path d="M155 230 C155 155, 245 155, 245 230" fill="none" stroke="#52525b" stroke-width="18"/>`;
+        } else if (categoryName.includes('áo khoác')) {
+            shape = `<path d="M150 165 L200 145 L250 165 L300 235 L265 270 L238 225 L238 430 L162 430 L162 225 L135 270 L100 235 Z" fill="#27272a"/><path d="M200 145 L200 430" fill="none" stroke="#52525b" stroke-width="8"/>`;
+        } else if (categoryName.includes('hoodie') || /hoodie|sweater|len|cardigan/i.test(label)) {
+            shape = `<path d="M145 180 C145 120, 255 120, 255 180 L285 220 L250 260 L238 220 L238 430 L162 430 L162 220 L150 260 L115 220 Z" fill="#27272a"/><path d="M150 180 C150 110, 250 110, 250 180" fill="none" stroke="#52525b" stroke-width="16"/>`;
+        } else if (categoryName.includes('áo sơ mi') || categoryName.includes('áo thun')) {
+            shape = `<path d="M145 165 L200 145 L255 165 L290 225 L250 250 L238 210 L238 430 L162 430 L162 210 L150 250 L110 225 Z" fill="#27272a"/><path d="M200 145 L200 430" fill="none" stroke="#52525b" stroke-width="8"/>`;
+        }
+        const safeLabel = String(label).replace(/[&<>"']/g, '');
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500" viewBox="0 0 400 500">
             <rect width="400" height="500" fill="${bg}"/>
-            <circle cx="200" cy="180" r="60" fill="#27272a"/>
-            <path d="M120 320 C120 250, 280 250, 280 320 L280 440 L120 440 Z" fill="#27272a"/>
+            ${shape}
             <text x="200" y="470" fill="${fg}" font-family="sans-serif" font-size="16" font-weight="600" text-anchor="middle">VAST STUDIO</text>
-            <text x="200" y="380" fill="#f4f4f5" font-family="sans-serif" font-size="18" font-weight="700" text-anchor="middle">${label}</text>
+            <text x="200" y="455" fill="#f4f4f5" font-family="sans-serif" font-size="14" font-weight="700" text-anchor="middle">${safeLabel}</text>
         </svg>`;
         return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    function createColorImageLibrary() {
+        return [
+            { pattern: /đen|black|midnight|obsidian|matte|tuyển|khói|charcoal/i,
+              image: 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=600&auto=format&fit=crop&q=85',
+              bg: '#18181b' },
+            { pattern: /trắng|white|kem|cream|băng|cát|mộc|ivory|vanilla|sữa/i,
+              image: 'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?w=600&auto=format&fit=crop&q=85',
+              bg: '#e7e5e4' },
+            { pattern: /xám|grey|gray|tro|melange|bê tông|titan|titan/i,
+              image: 'https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=600&auto=format&fit=crop&q=85',
+              bg: '#71717a' },
+            { pattern: /xanh|blue|navy|indigo|chàm|pastel|olive|rêu|sage|cobalt/i,
+              image: 'https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=600&auto=format&fit=crop&q=85',
+              bg: '#1e3a8a' },
+            { pattern: /nâu|brown|be|khaki|mocha|caramen|caramel|olive/i,
+              image: 'https://images.unsplash.com/photo-1539533113208-f6df8cc8b543?w=600&auto=format&fit=crop&q=85',
+              bg: '#78350f' },
+            { pattern: /đỏ|red|wine|burgundy|rượu/i,
+              image: 'https://images.unsplash.com/photo-1602810318383-e386cc2a3ccf?w=600&auto=format&fit=crop&q=85',
+              bg: '#7f1d1d' },
+            { pattern: /hồng|pink|rose/i,
+              image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=600&auto=format&fit=crop&q=85',
+              bg: '#f472b6' },
+        ];
     }
 
     const SEED_PRODUCTS = [
@@ -745,6 +786,7 @@
                                     ...p,
                                     image: seed.image,
                                     fallbackImage: seed.fallbackImage,
+                                    colorImages: seed.colorImages || p.colorImages || {},
                                     name: seed.name,
                                     category: seed.category,
                                     description: seed.description
@@ -817,7 +859,16 @@
         }
 
         getProducts() {
-            return JSON.parse(localStorage.getItem(STORAGE_KEYS.PRODUCTS) || '[]');
+            const products = JSON.parse(localStorage.getItem(STORAGE_KEYS.PRODUCTS) || '[]');
+            return products.map(product => {
+                return {
+                    ...product,
+                    fallbackImage: product.fallbackImage || product.image || '',
+                    colorImages: product.colorImages && typeof product.colorImages === 'object'
+                        ? product.colorImages
+                        : {}
+                };
+            });
         }
 
         getProductById(id) {
@@ -988,6 +1039,19 @@
             return JSON.parse(localStorage.getItem(STORAGE_KEYS.CART) || '[]');
         }
 
+        getProductImageForColor(product, color) {
+            if (product?.colorImages && typeof product.colorImages === 'object') {
+                const exact = product.colorImages[color];
+                if (exact) return exact;
+                const normalized = String(color || '').toLowerCase();
+                const match = Object.entries(product.colorImages).find(([name]) =>
+                    String(name).toLowerCase() === normalized
+                );
+                if (match) return match[1];
+            }
+            return product?.image || product?.fallbackImage || '';
+        }
+
         saveCart(cart) {
             localStorage.setItem(STORAGE_KEYS.CART, JSON.stringify(cart));
             window.dispatchEvent(new CustomEvent('vast:cart-updated', { detail: cart }));
@@ -1008,13 +1072,14 @@
             if (existingIndex > -1) {
                 const newQuantity = cart[existingIndex].quantity + Math.max(1, quantity);
                 cart[existingIndex].quantity = Math.min(stock, newQuantity);
+                cart[existingIndex].image = this.getProductImageForColor(product, chosenColor);
             } else {
                 cart.push({
                     id: product.id,
                     name: product.name,
                     price: product.price,
                     originalPrice: product.originalPrice,
-                    image: product.image,
+                    image: this.getProductImageForColor(product, chosenColor),
                     fallbackImage: product.fallbackImage,
                     size: chosenSize,
                     color: chosenColor,

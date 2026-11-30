@@ -1,7 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../models/OrderService.php';
-require_once __DIR__ . '/../models/SepayService.php';
+require_once __DIR__ . '/../models/StoreOrderModel.php';
 
 class ApiController
 {
@@ -162,39 +162,21 @@ class ApiController
                     if (!is_array($payload)) {
                         $payload = $_POST;
                     }
-                    $sessionUserId = isset($_SESSION['customer_user_id']) ? (int)$_SESSION['customer_user_id'] : null;
-                    $order = $service->createOrderFromCheckout($payload, $sessionUserId);
-                    if (!empty($order['id'])) {
-                        $recent = is_array($_SESSION['recent_order_codes'] ?? null) ? $_SESSION['recent_order_codes'] : [];
-                        $recent[] = (string)$order['id'];
-                        $_SESSION['recent_order_codes'] = array_values(array_unique(array_slice($recent, -10)));
-                    }
-                    echo json_encode(['ok' => true, 'order' => $this->formatPublicOrder($order, $sepay)], JSON_UNESCAPED_UNICODE);
-                    return;
-
-                case 'payment_proof_upload':
-                    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                        $this->jsonError('Phương thức không hợp lệ.', 405);
-                        return;
-                    }
-                    $orderCode = trim((string)($_POST['order_code'] ?? $_POST['order'] ?? ''));
-                    $note = trim((string)($_POST['note'] ?? ''));
-                    $verifyPhone = trim((string)($_POST['verify_phone'] ?? ''));
-                    $sessionUserId = isset($_SESSION['customer_user_id']) ? (int)$_SESSION['customer_user_id'] : null;
-                    $recentCodes = is_array($_SESSION['recent_order_codes'] ?? null) ? $_SESSION['recent_order_codes'] : [];
-                    $updatedOrder = $service->submitPaymentProof(
-                        $orderCode,
-                        $sessionUserId,
-                        $verifyPhone !== '' ? $verifyPhone : null,
-                        $_FILES['bill_image'] ?? [],
-                        $note,
-                        $recentCodes
-                    );
-                    echo json_encode([
-                        'ok' => true,
-                        'message' => 'Đã tải ảnh bill thanh toán thành công! Vui lòng chờ Admin kiểm tra và duyệt xác nhận.',
-                        'order' => $this->formatPublicOrder($updatedOrder, $sepay),
-                    ], JSON_UNESCAPED_UNICODE);
+                    $storeOrder = new StoreOrderModel($db);
+                    $order = $storeOrder->createOrder([
+                        'name' => (string)($payload['customerName'] ?? ''),
+                        'phone' => (string)($payload['customerPhone'] ?? ''),
+                        'email' => (string)($payload['customerEmail'] ?? ''),
+                        'city' => (string)($payload['city'] ?? ''),
+                        'ward' => (string)($payload['ward'] ?? ''),
+                        'addressDetail' => (string)($payload['addressDetail'] ?? ''),
+                        'note' => (string)($payload['note'] ?? ''),
+                        'paymentMethod' => (($payload['paymentCode'] ?? 'COD') === 'QR') ? 'QR' : 'COD',
+                        'shippingMethod' => (($payload['shippingType'] ?? 'standard') === 'express') ? 'express' : 'standard',
+                        'items' => $payload['items'] ?? [],
+                        'couponCode' => (string)($payload['couponCode'] ?? ''),
+                    ]);
+                    echo json_encode(['ok' => true, 'order' => $order], JSON_UNESCAPED_UNICODE);
                     return;
 
                 default:

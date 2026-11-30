@@ -168,6 +168,16 @@ class AdminController
         $adminName = (string)($_SESSION['admin_user_name'] ?? 'Quản trị viên cục bộ');
 
         switch ($action) {
+            case 'payment_status_update':
+                $id = trim((string)($_POST['id'] ?? ''));
+                $status = trim((string)($_POST['payment_status'] ?? ''));
+                if ($id === '' || !in_array($status, ['pending', 'paid', 'refunded'], true)) {
+                    throw new InvalidArgumentException('Trạng thái thanh toán không hợp lệ.');
+                }
+                $this->model->updatePaymentStatus($id, $status);
+                $this->redirectUrl('admin.php?tab=orders&order=' . rawurlencode($id), 'Đã cập nhật trạng thái thanh toán.');
+                break;
+
             case 'product_save':
                 $this->requireFields(['name', 'sku', 'category', 'price', 'stock', 'sizes', 'colors']);
                 if (!is_numeric($_POST['price']) || !is_numeric($_POST['stock'])) {

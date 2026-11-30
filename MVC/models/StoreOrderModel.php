@@ -136,7 +136,9 @@ class StoreOrderModel
                     'color' => $color,
                     'price' => $price,
                     'quantity' => $quantity,
-                    'image' => $product['image'] ?? '',
+                    'image' => is_string($item['image'] ?? null) && trim((string)$item['image']) !== ''
+                        ? trim((string)$item['image'])
+                        : ($product['image'] ?? ''),
                 ];
             }
 
@@ -246,10 +248,10 @@ class StoreOrderModel
                 $orderInsert = $this->db->prepare(
                     "INSERT INTO orders
                      (id, customer_name, customer_phone, customer_email, shipping_address, subtotal,
-                      shipping_fee, discount, coupon_code, total, payment_method, payment_status, order_status, note)
+                      shipping_fee, discount, coupon_code, total, payment_method, payment_status, order_status, note, stock_deducted)
                      VALUES
                      (:id, :customer_name, :customer_phone, :customer_email, :shipping_address, :subtotal,
-                      :shipping_fee, :discount, :coupon_code, :total, :payment_method, 'pending', 'pending', :note)"
+                      :shipping_fee, :discount, :coupon_code, :total, :payment_method, 'pending', 'pending', :note, 1)"
                 );
                 $orderInsert->execute([
                     'id' => $orderId,
@@ -264,6 +266,23 @@ class StoreOrderModel
                     'total' => $total,
                     'payment_method' => $paymentMethod,
                     'note' => $note,
+                ]);
+
+                $paymentMethodId = $this->db->prepare(
+                    'SELECT id FROM payment_methods WHERE code = :code AND is_active = 1 LIMIT 1'
+                );
+                $paymentMethodId->execute(['code' => $paymentChoice === 'QR' ? 'qr' : 'cod']);
+                $paymentMethod = $paymentMethodId->fetchColumn();
+                if ($paymentMethod === false) {
+                    throw new RuntimeException('Không tìm thấy phương thức thanh toán đang hoạt động.');
+                }
+                $this->db->prepare(
+                    "INSERT INTO payments (order_id, payment_method_id, amount, status)
+                     VALUES (:order_id, :payment_method_id, :amount, 'pending')"
+                )->execute([
+                    'order_id' => $orderId,
+                    'payment_method_id' => $paymentMethod,
+                    'amount' => $total,
                 ]);
 
                 $itemInsert = $this->db->prepare(
@@ -303,6 +322,20 @@ class StoreOrderModel
                 ]);
                 if ($stockUpdate->rowCount() !== 1) {
                     throw new InvalidArgumentException('Tồn kho vừa thay đổi. Vui lòng kiểm tra giỏ hàng và thử lại.');
+                }
+                if (!$this->legacySchema) {
+                    $variantUpdate = $this->db->prepare(
+                        'UPDATE product_variants SET stock_quantity = stock_quantity - :quantity
+                         WHERE product_id = :id AND size = :size AND color = :color
+                           AND stock_quantity >= :available_quantity'
+                    );
+                    $variantUpdate->execute([
+                        'quantity' => $item['quantity'],
+                        'id' => $item['productId'],
+                        'size' => $item['size'],
+                        'color' => $item['color'],
+                        'available_quantity' => $item['quantity'],
+                    ]);
                 }
             }
 
