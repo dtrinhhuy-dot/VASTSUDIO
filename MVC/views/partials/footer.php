@@ -51,7 +51,7 @@ require_once __DIR__ . '/../../../includes/config.php';
                         <li><a href="javascript:void(0)" onclick="Storefront.showToast('Miễn phí đổi size trong 30 ngày tại nhà', 'info')" class="footer-link">Chính sách đổi trả 30 ngày</a></li>
                         <li><a href="javascript:void(0)" onclick="Storefront.showToast('Miễn phí vận chuyển cho đơn từ 500.000₫', 'info')" class="footer-link">Chính sách giao hàng</a></li>
                         <li><a href="javascript:void(0)" onclick="Storefront.showToast('Bảo hành đường may, cúc áo 12 tháng', 'info')" class="footer-link">Bảo hành trọn đời đường may</a></li>
-                        <li><a href="javascript:void(0)" onclick="Storefront.showToast('Chương trình tích điểm VIP Black Card', 'info')" class="footer-link">Thành viên VAST VIP Club</a></li>
+                        <li><a href="auth.php?tab=register" class="footer-link">Chương trình thành viên VAST</a></li>
                     </ul>
                 </div>
 
@@ -296,16 +296,13 @@ require_once __DIR__ . '/../../../includes/config.php';
 
     <!-- FLOATING SUPPORT & BACK TO TOP -->
     <div class="floating-support-bar">
-        <div class="float-tooltip">
-            <span>👋 Cần tư vấn size?</span>
-        </div>
-        <a href="tel:<?= preg_replace('/[^0-9]/', '', APP_HOTLINE) ?>" class="float-btn float-btn-hotline" title="Hotline <?= APP_HOTLINE ?>">
+        <a href="tel:<?= preg_replace('/[^0-9]/', '', APP_HOTLINE) ?>" class="float-btn float-btn-hotline" title="Hotline <?= APP_HOTLINE ?>" aria-label="Gọi hotline">
             <span data-icon="phone"></span>
         </a>
-        <a href="https://zalo.me" target="_blank" class="float-btn float-btn-zalo" title="Chat Zalo">
+        <a href="https://zalo.me" target="_blank" rel="noopener" class="float-btn float-btn-zalo" title="Chat Zalo">
             Zalo
         </a>
-        <button class="float-btn btn-back-to-top" id="btn-back-to-top" onclick="Storefront.scrollToTop()" title="Lên đầu trang">
+        <button class="float-btn btn-back-to-top" id="btn-back-to-top" onclick="Storefront.scrollToTop()" title="Lên đầu trang" aria-label="Lên đầu trang">
             ↑
         </button>
     </div>

@@ -114,6 +114,14 @@ class OrderService
         unset($cp);
 
         $settings = $this->loadSettings();
+        unset($settings['sepayWebhookToken'], $settings['sepayApiToken'], $settings['sepayRequireAuth']);
+        require_once __DIR__ . '/SepayService.php';
+        $sepayPublic = (new SepayService($this->db))->getPublicConfig();
+        $settings['sepay'] = $sepayPublic;
+        $settings['bankCode'] = $sepayPublic['bankCode'];
+        $settings['bankName'] = $sepayPublic['bankName'];
+        $settings['bankAccount'] = $sepayPublic['bankAccount'];
+        $settings['bankOwner'] = $sepayPublic['bankOwner'];
 
         return [
             'products' => $products,
@@ -245,8 +253,15 @@ class OrderService
 
     public function createOrderFromCheckout(array $input, ?int $sessionUserId = null): array
     {
+        if ($sessionUserId === null || $sessionUserId <= 0) {
+            throw new InvalidArgumentException('Vui lòng đăng nhập để đặt hàng.');
+        }
+
         $name = trim((string)($input['customerName'] ?? ''));
         $phone = preg_replace('/[^0-9]/', '', (string)($input['customerPhone'] ?? '')) ?? '';
+        if (str_starts_with($phone, '84') && strlen($phone) >= 11) {
+            $phone = '0' . substr($phone, 2);
+        }
         $email = strtolower(trim((string)($input['customerEmail'] ?? '')));
         $shippingAddress = trim((string)($input['shippingAddress'] ?? ''));
         $shippingMethod = trim((string)($input['shippingMethod'] ?? 'Giao Tiêu Chuẩn (2-3 ngày)'));
@@ -477,7 +492,9 @@ class OrderService
                     COALESCE(NULLIF(o.customer_phone, ''), u.phone, '') AS resolved_customer_phone,
                     COALESCE(NULLIF(o.customer_email, ''), u.email, '') AS resolved_customer_email,
                     (SELECT pm.name FROM payments p JOIN payment_methods pm ON pm.id = p.payment_method_id WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_method,
-                    COALESCE((SELECT p.status FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), 'pending') AS payment_status
+                    COALESCE((SELECT p.status FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), 'pending') AS payment_status,
+                    (SELECT p.transaction_code FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_transaction_code,
+                    (SELECT p.updated_at FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_updated_at
              FROM orders o
              LEFT JOIN users u ON u.id = o.user_id
              WHERE o.order_code = :code OR o.id = :num_id
@@ -558,12 +575,38 @@ class OrderService
         $emailStmt->execute(['oid' => $numericId]);
         $emailLogs = $emailStmt->fetchAll();
 
+        // Uploaded payment proof bills & SePay transaction audit rows
+        $proofStmt = $this->db->prepare(
+            'SELECT id, order_id, order_code, user_id, file_path, original_name, mime_type, file_size, note, status, admin_note, reviewed_by, reviewed_at, created_at
+             FROM order_payment_proofs WHERE order_id = :oid ORDER BY id DESC'
+        );
+        $proofStmt->execute(['oid' => $numericId]);
+        $paymentProofs = $proofStmt->fetchAll();
+
+        $sepayStmt = $this->db->prepare(
+            'SELECT sepay_id, reference_code, gateway, transaction_date, transfer_amount, match_status, note, created_at
+             FROM sepay_transactions WHERE order_code = :code ORDER BY id DESC'
+        );
+        $sepayStmt->execute(['code' => (string)$row['order_code']]);
+        $sepayTransactions = $sepayStmt->fetchAll();
+
+        $paymentHistoryStmt = $this->db->prepare(
+            'SELECT h.status, h.gateway_response, h.created_at
+             FROM payment_status_history h
+             JOIN payments p ON p.id = h.payment_id
+             WHERE p.order_id = :oid
+             ORDER BY h.id DESC
+             LIMIT 10'
+        );
+        $paymentHistoryStmt->execute(['oid' => $numericId]);
+        $paymentHistory = $paymentHistoryStmt->fetchAll();
+
         $subtotal = (float)($row['subtotal'] ?? 0);
         if ($subtotal <= 0) {
             $subtotal = array_sum(array_map(static fn (array $i): float => $i['price'] * $i['quantity'], $items));
         }
 
-        return [
+        $detail = [
             'numeric_id' => $numericId,
             'id' => (string)$row['order_code'],
             'user_id' => (int)$row['user_id'],
@@ -580,6 +623,8 @@ class OrderService
             'refunded_amount' => (float)($row['refunded_amount'] ?? 0),
             'payment_method' => (string)($row['payment_method'] ?? 'COD'),
             'payment_status' => (string)($row['payment_status'] ?? 'pending'),
+            'payment_transaction_code' => $row['payment_transaction_code'] ?? null,
+            'payment_updated_at' => $row['payment_updated_at'] ?? null,
             'order_status' => (string)$row['current_status'],
             'note' => (string)($row['note'] ?? ''),
             'stock_deducted' => (int)($row['stock_deducted'] ?? 0),
@@ -595,10 +640,15 @@ class OrderService
             'cancelled_at' => $row['cancelled_at'] ?? null,
             'items' => $items,
             'history' => $history,
+            'payment_history' => $paymentHistory,
             'cancel_requests' => $cancelRequests,
             'return_requests' => $returnRequests,
             'email_logs' => $emailLogs,
+            'payment_proofs' => $paymentProofs,
+            'sepay_transactions' => $sepayTransactions,
         ];
+        $detail['payment_stage'] = OrderWorkflow::resolvePaymentStage($detail);
+        return $detail;
     }
 
     public function getCustomerOrdersDetailed(int $userId): array
@@ -725,6 +775,76 @@ class OrderService
             $this->sendOrderStatusChangedEmail($detail, $current, $targetStatus, $historyId);
         }
         return $detail ?? [];
+    }
+
+    public function adminConfirmPayment(string $orderCode, string $adminName, string $note = ''): array
+    {
+        $note = trim($note);
+        if (mb_strlen($note) > 500) {
+            throw new InvalidArgumentException('Ghi chú thanh toán không được vượt quá 500 ký tự.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $order = $this->lockOrderByCode($orderCode);
+            if (!$order) {
+                throw new InvalidArgumentException('Không tìm thấy đơn hàng.');
+            }
+            if ($order['current_status'] === OrderWorkflow::STATUS_CANCELLED) {
+                throw new InvalidArgumentException('Không thể xác nhận thanh toán cho đơn đã hủy.');
+            }
+
+            $paymentStmt = $this->db->prepare(
+                'SELECT id, status FROM payments WHERE order_id = :order_id ORDER BY id DESC LIMIT 1 FOR UPDATE'
+            );
+            $paymentStmt->execute(['order_id' => (int)$order['id']]);
+            $payment = $paymentStmt->fetch();
+            if (!$payment) {
+                throw new InvalidArgumentException('Đơn hàng chưa có giao dịch thanh toán để xác nhận.');
+            }
+            if ($payment['status'] !== 'pending') {
+                throw new InvalidArgumentException('Chỉ có thể xác nhận giao dịch đang chờ thanh toán.');
+            }
+
+            $updated = $this->db->prepare(
+                "UPDATE payments SET status = 'paid' WHERE id = :id AND status = 'pending'"
+            );
+            $updated->execute(['id' => (int)$payment['id']]);
+            if ($updated->rowCount() !== 1) {
+                throw new InvalidArgumentException('Trạng thái giao dịch đã thay đổi. Vui lòng tải lại trang.');
+            }
+
+            $auditNote = 'Admin xác nhận đã nhận thanh toán: ' . trim($adminName);
+            if ($note !== '') {
+                $auditNote .= ' — ' . $note;
+            }
+            $this->db->prepare(
+                'INSERT INTO payment_status_history (payment_id, status, gateway_response)
+                 VALUES (:payment_id, :status, :details)'
+            )->execute([
+                'payment_id' => (int)$payment['id'],
+                'status' => 'paid',
+                'details' => $auditNote,
+            ]);
+
+            $this->createNotification(
+                (int)($order['user_id'] ?? 0) > 0 ? (int)$order['user_id'] : null,
+                'customer',
+                (int)$order['id'],
+                "Đã xác nhận thanh toán đơn #{$order['order_code']}",
+                'VAST STUDIO đã xác nhận khoản thanh toán cho đơn hàng của bạn.',
+                'auth.php'
+            );
+
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        return $this->getOrderFullDetail($orderCode) ?? [];
     }
 
     public function adminCancelOrder(string $orderCode, string $reason, ?int $adminId, string $adminName): array
@@ -1011,10 +1131,25 @@ class OrderService
                 'id' => (int)$order['id'],
             ]);
 
+            $pendingPayStmt = $this->db->prepare(
+                "SELECT id FROM payments WHERE order_id = :oid AND status = 'pending' ORDER BY id DESC"
+            );
+            $pendingPayStmt->execute(['oid' => (int)$order['id']]);
+            $pendingPayIds = $pendingPayStmt->fetchAll(PDO::FETCH_COLUMN);
+
             $this->db->prepare(
-                "UPDATE payments SET status = 'paid' WHERE order_id = :oid AND status = 'pending'"
+                "UPDATE payments SET status = 'paid', updated_at = NOW() WHERE order_id = :oid AND status = 'pending'"
             )->execute(['oid' => (int)$order['id']]);
 
+            if ($pendingPayIds) {
+                $histPayStmt = $this->db->prepare(
+                    "INSERT INTO payment_status_history (payment_id, status, gateway_response)
+                     VALUES (:pid, 'paid', 'Khách xác nhận nhận hàng (COD)')"
+                );
+                foreach ($pendingPayIds as $pid) {
+                    $histPayStmt->execute(['pid' => (int)$pid]);
+                }
+            }
             $customerName = (string)($order['customer_name'] ?: 'Khách hàng');
             $this->logStatusHistory(
                 (int)$order['id'],
@@ -1679,6 +1814,138 @@ class OrderService
         return $this->mailer->retry($logId);
     }
 
+    public function submitPaymentProof(
+        string $orderCode,
+        ?int $sessionUserId,
+        ?string $verifyPhone,
+        array $fileInput,
+        string $note = '',
+        array $sessionOrderCodes = []
+    ): array {
+        $orderCode = trim($orderCode);
+        $note = trim($note);
+        if ($orderCode === '') {
+            throw new InvalidArgumentException('Thiếu mã đơn hàng.');
+        }
+
+        $staged = $this->validateAndStageImageUploads($fileInput, 1, 'ảnh bill chuyển khoản');
+        if (!$staged) {
+            throw new InvalidArgumentException('Vui lòng chọn ảnh bill chuyển khoản (JPG, PNG hoặc WEBP, tối đa 5MB).');
+        }
+
+        $adminEmailPayload = null;
+        $this->db->beginTransaction();
+        try {
+            $order = $this->lockOrderByCode($orderCode);
+            if (!$order) {
+                throw new InvalidArgumentException("Không tìm thấy đơn hàng #{$orderCode}.");
+            }
+
+            $oid = (int)$order['id'];
+            $ownerUid = (int)$order['user_id'];
+            $cleanVerifyPhone = preg_replace('/[^0-9]/', '', (string)($verifyPhone ?? '')) ?? '';
+            $orderPhone = preg_replace('/[^0-9]/', '', (string)($order['customer_phone'] ?? '')) ?? '';
+            $ownsByUser = ($sessionUserId !== null && $sessionUserId > 0 && $ownerUid === $sessionUserId);
+            $ownsByPhone = ($cleanVerifyPhone !== '' && $orderPhone !== '' && $cleanVerifyPhone === $orderPhone);
+            $ownsByRecentOrder = in_array($orderCode, $sessionOrderCodes, true);
+            if (!$ownsByUser && !$ownsByPhone && !$ownsByRecentOrder) {
+                throw new InvalidArgumentException('Bạn cần đăng nhập đúng tài khoản đặt hàng (hoặc nhập đúng SĐT đơn) để tải bill.');
+            }
+
+            $currentStatus = (string)$order['current_status'];
+            if (in_array($currentStatus, [OrderWorkflow::STATUS_CANCELLED, OrderWorkflow::STATUS_RETURN_COMPLETED], true)) {
+                throw new InvalidArgumentException('Không thể tải bill cho đơn hàng đã hủy hoặc hoàn tất đổi trả.');
+            }
+
+            $payStmt = $this->db->prepare(
+                "SELECT p.status, pm.code AS method_code
+                 FROM payments p
+                 JOIN payment_methods pm ON pm.id = p.payment_method_id
+                 WHERE p.order_id = :oid
+                 ORDER BY p.id DESC LIMIT 1"
+            );
+            $payStmt->execute(['oid' => $oid]);
+            $payRow = $payStmt->fetch();
+            if (($payRow['status'] ?? 'pending') === 'paid') {
+                throw new InvalidArgumentException('Đơn hàng đã được Admin xác nhận thanh toán, không cần tải thêm bill.');
+            }
+            if (strtolower((string)($payRow['method_code'] ?? '')) === 'cod') {
+                throw new InvalidArgumentException('Đơn COD thanh toán khi nhận hàng không cần tải bill.');
+            }
+
+            $saved = $this->persistUploadedImages($staged, 'bills', strtolower(preg_replace('/[^a-zA-Z0-9_-]/', '', $orderCode)));
+            $file = $saved[0];
+            $customerName = (string)($order['customer_name'] ?: 'Khách hàng');
+
+            $this->db->prepare(
+                "INSERT INTO order_payment_proofs
+                 (order_id, order_code, user_id, file_path, original_name, mime_type, file_size, note, status)
+                 VALUES (:oid, :ocode, :uid, :fpath, :oname, :mime, :fsize, :note, 'pending_review')"
+            )->execute([
+                'oid' => $oid,
+                'ocode' => $orderCode,
+                'uid' => $sessionUserId && $sessionUserId > 0 ? $sessionUserId : $ownerUid,
+                'fpath' => $file['relative_path'],
+                'oname' => mb_substr($file['original_name'], 0, 250),
+                'mime' => $file['mime_type'],
+                'fsize' => $file['file_size'],
+                'note' => $note !== '' ? mb_substr($note, 0, 490) : null,
+            ]);
+
+            $this->logStatusHistory(
+                $oid,
+                $currentStatus,
+                $currentStatus,
+                'Khách hàng đã tải ảnh bill chuyển khoản lên chờ Admin xác nhận' . ($note !== '' ? " ({$note})" : ''),
+                'customer',
+                $sessionUserId && $sessionUserId > 0 ? $sessionUserId : $ownerUid,
+                $customerName
+            );
+
+            $this->createNotification(
+                null,
+                'admin',
+                $oid,
+                "Khách tải bill CK đơn #{$orderCode}",
+                "{$customerName} vừa tải ảnh bill chuyển khoản cho đơn #{$orderCode}. Vui lòng kiểm tra và duyệt thanh toán.",
+                'admin.php?tab=orders&order=' . rawurlencode($orderCode)
+            );
+
+            $adminEmailPayload = [
+                'order_numeric_id' => $oid,
+                'order_code' => $orderCode,
+                'customer_name' => $customerName,
+                'amount' => (float)$order['total_amount'],
+                'note' => $note,
+                'proof_id' => (int)$this->db->lastInsertId(),
+            ];
+
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        if ($adminEmailPayload) {
+            $baseUrl = $this->mailer->getBaseUrl();
+            $body = "<p>Khách hàng <strong>" . htmlspecialchars($adminEmailPayload['customer_name'], ENT_QUOTES, 'UTF-8') . "</strong> vừa tải ảnh bill chuyển khoản cho đơn <strong>#{$orderCode}</strong> (" . $this->money($adminEmailPayload['amount']) . ").</p>"
+                . ($adminEmailPayload['note'] !== '' ? "<p><strong>Ghi chú của khách:</strong> " . htmlspecialchars($adminEmailPayload['note'], ENT_QUOTES, 'UTF-8') . "</p>" : '')
+                . "<p>Vui lòng mở Admin để xem ảnh bill, đối soát SePay và bấm duyệt xác nhận.</p>";
+            $this->mailer->sendTemplated([
+                'order_id' => $adminEmailPayload['order_numeric_id'],
+                'recipient_email' => $this->mailer->getAdminNotificationEmail(),
+                'subject' => "[VAST STUDIO] Khách tải bill CK đơn #{$orderCode}",
+                'template_code' => 'payment_proof_uploaded_admin',
+                'idempotency_key' => 'proof_up_' . $orderCode . '_' . $adminEmailPayload['proof_id'],
+                'body_html' => Mailer::wrapHtml("Bill chuyển khoản mới #{$orderCode}", $body, "{$baseUrl}/admin.php?tab=orders&order=" . rawurlencode($orderCode), 'Xem bill & duyệt trong Admin'),
+            ]);
+        }
+
+        return $this->getOrderFullDetail($orderCode) ?? [];
+    }
+
     private function performCancelEffects(
         array $order,
         string $reason,
@@ -1752,6 +2019,11 @@ class OrderService
 
     private function validateAndStageReturnImages(array $filesInput): array
     {
+        return $this->validateAndStageImageUploads($filesInput, 5, 'ảnh đổi trả');
+    }
+
+    private function validateAndStageImageUploads(array $filesInput, int $maxCount = 5, string $label = 'ảnh'): array
+    {
         if (empty($filesInput) || !isset($filesInput['name'])) {
             return [];
         }
@@ -1783,7 +2055,7 @@ class OrderService
                 throw new InvalidArgumentException('Không tìm thấy tệp ảnh tạm thời.');
             }
             if ($size <= 0 || $size > 5 * 1024 * 1024) {
-                throw new InvalidArgumentException('Mỗi ảnh đổi trả phải có dung lượng tối đa 5MB.');
+                throw new InvalidArgumentException("Mỗi {$label} phải có dung lượng tối đa 5MB.");
             }
 
             $mime = $finfo ? (string)finfo_file($finfo, $tmp) : (string)(@mime_content_type($tmp) ?: '');
@@ -1802,7 +2074,7 @@ class OrderService
                 'ext' => $allowedMimes[$mime],
                 'file_size' => $size,
             ];
-            if (count($staged) >= 5) {
+            if (count($staged) >= $maxCount) {
                 break;
             }
         }
@@ -1815,25 +2087,30 @@ class OrderService
 
     private function persistReturnImages(array $stagedFiles, string $returnCode): array
     {
-        $uploadRoot = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'returns';
+        return $this->persistUploadedImages($stagedFiles, 'returns', strtolower($returnCode));
+    }
+
+    private function persistUploadedImages(array $stagedFiles, string $subFolder, string $prefix): array
+    {
+        $uploadRoot = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . $subFolder;
         if (!is_dir($uploadRoot) && !@mkdir($uploadRoot, 0775, true) && !is_dir($uploadRoot)) {
-            throw new RuntimeException('Không thể tạo thư mục lưu ảnh đổi trả.');
+            throw new RuntimeException('Không thể tạo thư mục lưu ảnh tải lên.');
         }
 
         $saved = [];
         foreach ($stagedFiles as $idx => $file) {
-            $filename = strtolower($returnCode) . '-' . ($idx + 1) . '-' . bin2hex(random_bytes(4)) . '.' . $file['ext'];
+            $filename = $prefix . '-' . ($idx + 1) . '-' . bin2hex(random_bytes(4)) . '.' . $file['ext'];
             $dest = $uploadRoot . DIRECTORY_SEPARATOR . $filename;
             $moved = is_uploaded_file($file['tmp_path'])
                 ? @move_uploaded_file($file['tmp_path'], $dest)
                 : @copy($file['tmp_path'], $dest);
 
             if (!$moved) {
-                throw new RuntimeException('Không thể lưu ảnh đổi trả lên máy chủ.');
+                throw new RuntimeException('Không thể lưu ảnh lên máy chủ.');
             }
             $saved[] = [
                 'abs_path' => $dest,
-                'relative_path' => 'uploads/returns/' . $filename,
+                'relative_path' => "uploads/{$subFolder}/{$filename}",
                 'original_name' => $file['original_name'],
                 'mime_type' => $file['mime_type'],
                 'file_size' => $file['file_size'],
@@ -2022,14 +2299,20 @@ class OrderService
         return $map;
     }
 
-    private function loadSettings(): array
+    public static function readMergedSettings(PDO $db): array
     {
         $settings = [];
         foreach ($this->db->query('SELECT setting_key, setting_value FROM settings') as $row) {
             $decoded = json_decode((string)$row['setting_value'], true);
             $settings[$row['setting_key']] = json_last_error() === JSON_ERROR_NONE ? $decoded : $row['setting_value'];
         }
+
         return $settings;
+    }
+
+    private function loadSettings(): array
+    {
+        return self::readMergedSettings($this->db);
     }
 
     // =========================================================================

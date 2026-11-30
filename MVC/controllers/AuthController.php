@@ -200,6 +200,15 @@ class AuthController
                 $this->redirectTo('auth.php?detail_order=' . rawurlencode($orderCode));
                 break;
 
+            case 'customer_payment_proof_upload':
+                $userId = $this->requireAuthenticatedCustomer();
+                $orderCode = trim((string)($_POST['order_code'] ?? ''));
+                $note = trim((string)($_POST['note'] ?? ''));
+                $this->orderService->submitPaymentProof($orderCode, $userId, null, $_FILES['bill_image'] ?? [], $note);
+                $_SESSION['customer_flash_success'] = "Đã tải ảnh bill thanh toán cho đơn #{$orderCode}. Admin sẽ đối soát và duyệt xác nhận sớm nhất.";
+                $this->redirectTo('auth.php?detail_order=' . rawurlencode($orderCode));
+                break;
+
             case 'customer_notifications_read':
                 $userId = $this->requireAuthenticatedCustomer();
                 $this->orderService->markNotificationsRead('customer', $userId);

@@ -38,12 +38,12 @@ include __DIR__ . '/../partials/header.php';
                         
                         <div class="pdp-meta-row" style="margin-top: 8px;">
                             <span class="pdp-rating-badge">
-                                ★★★★★ <span style="color: var(--text-primary); margin-left: 4px;">4.9</span>
+                                <span style="color: var(--text-primary); font-variant-numeric: tabular-nums;">4.9 / 5</span>
                             </span>
                             <span>•</span>
                             <span id="pdp-sku">SKU: VAST-01</span>
                             <span>•</span>
-                            <span id="pdp-stock-status">● Còn hàng</span>
+                            <span id="pdp-stock-status">Còn hàng</span>
                         </div>
                     </div>
 
@@ -83,7 +83,7 @@ include __DIR__ . '/../partials/header.php';
                     </div>
 
                     <!-- Quantity & Action Buttons -->
-                    <div style="display: flex; gap: 14px; align-items: center; margin-top: 6px;">
+                    <div id="pdp-purchase-actions" style="display: flex; gap: 14px; align-items: center; margin-top: 6px;">
                         <div class="qty-control" style="height: 52px;">
                             <button class="qty-btn" style="width: 42px; height: 52px; font-size: 1rem;" onclick="Storefront.adjustPDPQty(-1)">-</button>
                             <span class="qty-value" id="pdp-qty-display" style="width: 46px; font-size: 1.05rem;">1</span>
@@ -133,8 +133,8 @@ include __DIR__ . '/../partials/header.php';
 
                 <!-- Tab 1: Chi tiết & Thiết kế -->
                 <div class="pdp-tab-content pdp-tab-pane" id="pdp-pane-details">
-                    <h3 style="font-family: var(--store-font-heading); margin: 0 0 12px; color: var(--text-primary);">
-                        TRIẾT LÝ THIẾT KẾ ĐƯƠNG ĐẠI
+                    <h3 style="font-family: var(--store-font-heading); margin: 0 0 12px; color: var(--text-primary); font-weight: 500;">
+                        Triết lý thiết kế đương đại
                     </h3>
                     <p>
                         Mỗi thiết kế tại <strong>VAST STUDIO</strong> đều trải qua quy trình nghiên cứu phom dáng tỉ mỉ dựa trên nhân trắc học người Á Đông. Form dáng <em>Boxy Drop-shoulder</em> mang lại sự phóng khoáng, thoải mái tối đa cho người mặc nhưng vẫn giữ được độ đứng dáng sang trọng.
@@ -146,8 +146,8 @@ include __DIR__ . '/../partials/header.php';
 
                 <!-- Tab 2: Thông số kỹ thuật -->
                 <div class="pdp-tab-content pdp-tab-pane" id="pdp-pane-specs" style="display: none;">
-                    <h3 style="font-family: var(--store-font-heading); margin: 0 0 12px; color: var(--text-primary);">
-                        THÔNG SỐ KỸ THUẬT SẢN PHẨM
+                    <h3 style="font-family: var(--store-font-heading); margin: 0 0 12px; color: var(--text-primary); font-weight: 500;">
+                        Thông số kỹ thuật sản phẩm
                     </h3>
                     <table class="pdp-specs-table">
                         <tbody>
@@ -162,8 +162,8 @@ include __DIR__ . '/../partials/header.php';
 
                 <!-- Tab 3: Hướng dẫn bảo quản -->
                 <div class="pdp-tab-content pdp-tab-pane" id="pdp-pane-care" style="display: none;">
-                    <h3 style="font-family: var(--store-font-heading); margin: 0 0 12px; color: var(--text-primary);">
-                        HƯỚNG DẪN GIẶT & BẢO QUẢN
+                    <h3 style="font-family: var(--store-font-heading); margin: 0 0 12px; color: var(--text-primary); font-weight: 500;">
+                        Hướng dẫn giặt & bảo quản
                     </h3>
                     <ul style="padding-left: 20px; line-height: 1.8;">
                         <li>Nên giặt bằng nước lạnh hoặc nước ấm dưới 30°C để giữ màu sắc bền đẹp nhất.</li>
@@ -180,7 +180,7 @@ include __DIR__ . '/../partials/header.php';
                         <!-- Score Summary -->
                         <div class="review-summary-card">
                             <span class="review-score-big" id="pdp-avg-rating">4.9</span>
-                            <div style="color: #f59e0b; font-size: 1.2rem;">★★★★★</div>
+                            <div style="color: var(--store-gold); font-size: 0.85rem; font-variant-numeric: tabular-nums;">Điểm trung bình / 5</div>
                             <span style="font-size: 0.85rem; color: var(--text-muted);" id="pdp-review-count">Đánh giá thực tế</span>
                             
                             <!-- Write Review Form -->
@@ -190,9 +190,9 @@ include __DIR__ . '/../partials/header.php';
                                     <input type="text" id="review-input-name" class="checkout-input" placeholder="Tên của bạn *" required style="padding: 8px 12px; font-size: 0.85rem;">
                                     <input type="text" id="review-input-city" class="checkout-input" placeholder="Thành phố (ví dụ: Hà Nội)" style="padding: 8px 12px; font-size: 0.85rem;">
                                     <select id="review-input-rating" class="checkout-input" style="padding: 8px 12px; font-size: 0.85rem; cursor: pointer;">
-                                        <option value="5">★★★★★ (5 sao - Cực kỳ hài lòng)</option>
-                                        <option value="4">★★★★☆ (4 sao - Rất tốt)</option>
-                                        <option value="3">★★★☆☆ (3 sao - Tạm ổn)</option>
+                                        <option value="5">5 / 5 — Cực kỳ hài lòng</option>
+                                        <option value="4">4 / 5 — Rất tốt</option>
+                                        <option value="3">3 / 5 — Tạm ổn</option>
                                     </select>
                                     <textarea id="review-input-content" class="checkout-input" rows="3" placeholder="Chia sẻ cảm nhận về form dáng, chất vải..." required style="padding: 8px 12px; font-size: 0.85rem; resize: none;"></textarea>
                                     <button type="submit" class="btn-hero-primary" style="padding: 10px; font-size: 0.85rem; justify-content: center;">
@@ -215,8 +215,8 @@ include __DIR__ . '/../partials/header.php';
                 <div class="section-header-row">
                     <div class="section-title-wrap">
                         <span class="section-label">Gợi ý phối đồ</span>
-                        <h2 class="section-heading">COMPLETE THE LOOK</h2>
-                        <p class="section-subheading">Các thiết kế chuẩn streetwear phối đồ cực chất cùng sản phẩm này.</p>
+                        <h2 class="section-heading">Phối cùng thiết kế</h2>
+                        <p class="section-subheading">Các thiết kế có thể phối cùng phom dáng sản phẩm này.</p>
                     </div>
                     <a href="products.php" class="section-view-all-link">
                         Xem tất cả sản phẩm <span data-icon="arrowRight"></span>

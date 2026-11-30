@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../../includes/config.php';
 require_once __DIR__ . '/../../models/OrderWorkflow.php';
+require_once __DIR__ . '/../../models/SepayService.php';
 
 $e = static function ($value): string {
     return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -47,8 +48,8 @@ foreach (OrderWorkflow::orderStatuses() as $code => $meta) {
     $statusMap[$code] = [$meta['label'], $badgeToAuthClass[$meta['badge']] ?? 'auth-status-pending'];
 }
 $paymentLabels = [
-    'pending' => 'Chưa thanh toán',
-    'paid' => 'Đã thanh toán',
+    'pending' => 'Chờ xác nhận thanh toán',
+    'paid' => 'Thanh toán thành công',
     'refunded' => 'Đã hoàn tiền',
 ];
 $returnReasons = OrderWorkflow::returnReasons();
@@ -161,7 +162,7 @@ include __DIR__ . '/../partials/header.php';
                                         </div>
 
                                         <button type="submit" class="btn-auth-submit" <?= $dbError ? 'disabled' : '' ?>>
-                                            <span>Đăng Nhập Ngay</span>
+                                            <span>Đăng nhập</span>
                                             <span data-icon="arrowRight"></span>
                                         </button>
                                     </form>
@@ -180,10 +181,10 @@ include __DIR__ . '/../partials/header.php';
                                         <input type="hidden" name="redirect" value="<?= $e($redirect) ?>">
 
                                         <div class="membership-incentive-box">
-                                            <span style="font-size:1.35rem;" aria-hidden="true">🎁</span>
+                                            <span data-icon="coupons" style="color:var(--store-gold); flex-shrink:0;" aria-hidden="true"></span>
                                             <div>
-                                                <strong>Ưu đãi thành viên mới:</strong><br>
-                                                Nhập mã <strong>VASTWELCOME</strong> giảm ngay 100.000₫ cho đơn đầu tiên từ 1.000.000₫!
+                                                <strong>Ưu đãi thành viên mới</strong><br>
+                                                Nhập mã <strong>VASTWELCOME</strong> giảm 100.000₫ cho đơn đầu tiên từ 1.000.000₫
                                             </div>
                                         </div>
 
@@ -272,7 +273,7 @@ include __DIR__ . '/../partials/header.php';
                                         </div>
 
                                         <button type="submit" class="btn-auth-submit" <?= $dbError ? 'disabled' : '' ?>>
-                                            <span>Tạo Tài Khoản Thành Viên</span>
+                                            <span>Tạo tài khoản thành viên</span>
                                             <span data-icon="arrowRight"></span>
                                         </button>
                                     </form>
@@ -301,7 +302,7 @@ include __DIR__ . '/../partials/header.php';
                                 <div style="margin-top:4px;font-size:.76rem">Tham gia: <?= $e(date('d/m/Y', strtotime((string)$currentUser['joined_at']))) ?></div>
                             </div>
                             <div class="profile-tier-badge">
-                                <span aria-hidden="true">★</span>
+                                <span data-icon="coupons" aria-hidden="true" style="display:inline-flex;align-items:center;"></span>
                                 <span><?= $e($currentUser['tier']) ?></span>
                             </div>
 
@@ -408,6 +409,13 @@ include __DIR__ . '/../partials/header.php';
                                             $latestCancel = $order['cancel_requests'][0] ?? null;
                                             $latestReturn = $order['return_requests'][0] ?? null;
                                             $safeDomId = preg_replace('/[^A-Za-z0-9_-]/', '', $orderCode);
+                                            $paymentStage = $order['payment_stage'] ?? OrderWorkflow::resolvePaymentStage($order);
+                                            $isOnlineOrder = !empty($paymentStage['isOnline']);
+                                            $isQrPending = !empty($paymentStage['requiresCustomerPayment']);
+                                            $orderProofs = $order['payment_proofs'] ?? [];
+                                            $showQrBillDrawer = $isQrPending || ($isOnlineOrder && ($orderProofs || ($order['payment_status'] ?? '') === 'paid'));
+                                            $sepayQr = $showQrBillDrawer ? (new SepayService(getDatabaseConnection()))->buildQrData($order) : null;
+                                            $payStageText = $paymentStage['shortLabel'] ?? $payLabel;
                                         ?>
                                             <article class="profile-order-card" id="order-card-<?= $e($safeDomId) ?>">
                                                 <div class="profile-order-top">
@@ -417,7 +425,7 @@ include __DIR__ . '/../partials/header.php';
                                                             <?= $e(date('d/m/Y H:i', strtotime((string)$order['created_at']))) ?>
                                                         </span>
                                                         <span style="font-size:0.74rem; color:var(--text-secondary); margin-left:8px;">
-                                                            · <?= $e($order['payment_method']) ?> (<?= $e($payLabel) ?>)
+                                                            · <?= $e($order['payment_method']) ?> (<strong><?= $e($payStageText) ?></strong>)
                                                         </span>
                                                     </div>
                                                     <span class="auth-status-badge <?= $e($st[1]) ?>"><?= $e($st[0]) ?></span>
@@ -425,7 +433,7 @@ include __DIR__ . '/../partials/header.php';
 
                                                 <?php if ($canConfirmReceipt): ?>
                                                     <div class="profile-delivery-callout">
-                                                        <strong>Đơn hàng đã được giao thành công!</strong>
+                                                        <strong>Đơn hàng đã được giao hoàn tất</strong>
                                                         <span>Vui lòng kiểm tra kỹ sản phẩm, sau đó xác nhận đã nhận hàng hoặc gửi yêu cầu đổi trả.</span>
                                                     </div>
                                                 <?php endif; ?>
@@ -488,6 +496,19 @@ include __DIR__ . '/../partials/header.php';
                                                         </strong>
                                                     </div>
                                                     <div class="profile-order-actions">
+                                                        <?php if ($isQrPending && $sepayQr): ?>
+                                                            <a href="checkout.php?order=<?= rawurlencode($orderCode) ?>" class="btn-order-confirm" style="background:var(--store-gold);color:#111;text-decoration:none">
+                                                                Thanh toán Bước 3 / QR
+                                                            </a>
+                                                            <button type="button" class="btn-order-outline" onclick="Storefront.toggleCustomerPanel('sepay-qr-panel-<?= $e($safeDomId) ?>')">
+                                                                Tải bill nhanh
+                                                            </button>
+                                                        <?php elseif ($showQrBillDrawer && $sepayQr): ?>
+                                                            <button type="button" class="btn-order-outline" onclick="Storefront.toggleCustomerPanel('sepay-qr-panel-<?= $e($safeDomId) ?>')">
+                                                                Xem thanh toán &amp; Bill
+                                                            </button>
+                                                        <?php endif; ?>
+
                                                         <?php if ($canConfirmReceipt): ?>
                                                             <form method="post" action="auth.php" style="margin:0;" onsubmit="return confirm('Xác nhận bạn đã nhận được đầy đủ hàng và hài lòng với đơn #<?= $e($orderCode) ?>? Trạng thái đơn sẽ chuyển sang Hoàn tất.');">
                                                                 <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
@@ -505,7 +526,7 @@ include __DIR__ . '/../partials/header.php';
                                                             </button>
                                                         <?php endif; ?>
 
-                                                        <?php if ($canDirectCancel): ?>
+                                                <?php if ($canDirectCancel): ?>
                                                             <button type="button" class="btn-order-danger-outline" onclick="Storefront.toggleCustomerPanel('cancel-panel-<?= $e($safeDomId) ?>')">
                                                                 Hủy đơn
                                                             </button>
@@ -522,6 +543,94 @@ include __DIR__ . '/../partials/header.php';
                                                         </a>
                                                     </div>
                                                 </div>
+
+                                                <?php if ($showQrBillDrawer && $sepayQr): ?>
+                                                    <div id="sepay-qr-panel-<?= $e($safeDomId) ?>" class="profile-action-drawer" <?= ($detailOrderCode === $orderCode || $isQrPending) ? '' : 'hidden' ?>>
+                                                        <div style="display:grid;gap:14px">
+                                                            <?php if ($isQrPending): ?>
+                                                                <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
+                                                                    <div style="background:#fff;padding:8px;border-radius:8px;width:168px;flex-shrink:0;text-align:center">
+                                                                        <img src="<?= $e($sepayQr['qrUrl']) ?>" onerror="this.onerror=null;this.src='<?= $e($sepayQr['fallbackQrUrl']) ?>';" alt="QR SePay <?= $e($orderCode) ?>" style="width:100%;height:auto;display:block">
+                                                                    </div>
+                                                                    <div style="flex:1;min-width:220px;display:grid;gap:6px;font-size:0.82rem">
+                                                                        <?php if (!empty($sepayQr['sepayDetected'])): ?>
+                                                                            <div class="profile-inline-note profile-inline-note--info" style="margin:0">
+                                                                                <strong>SePay đã ghi nhận chuyển khoản (+<?= $e(formatVND($sepayQr['sepayDetectedTx']['amount'] ?? $order['total'])) ?>)</strong> — Đơn hàng đang chờ Admin duyệt xác nhận.
+                                                                            </div>
+                                                                        <?php else: ?>
+                                                                            <div class="profile-inline-note profile-inline-note--warn" style="margin:0">
+                                                                                <strong>Chờ thanh toán &amp; Admin duyệt xác nhận</strong> — Quét mã VietQR rồi tải ảnh bill lên bên dưới để tránh tranh chấp.
+                                                                            </div>
+                                                                        <?php endif; ?>
+                                                                        <div>Ngân hàng: <strong><?= $e($sepayQr['bankName']) ?></strong></div>
+                                                                        <div>Số tài khoản: <strong style="font-family:monospace;color:var(--store-gold)"><?= $e($sepayQr['bankAccount']) ?></strong></div>
+                                                                        <div>Chủ tài khoản: <strong><?= $e($sepayQr['bankOwner']) ?></strong></div>
+                                                                        <div>Số tiền: <strong><?= $e(formatVND($order['total'])) ?></strong></div>
+                                                                        <div>Nội dung CK: <strong style="font-family:monospace;color:var(--store-gold)"><?= $e($sepayQr['transferContent']) ?></strong></div>
+                                                                        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+                                                                            <button type="button" class="btn-order-confirm" onclick="Storefront.checkCustomerOrderSepay('<?= $e($orderCode) ?>', this)">Kiểm tra SePay</button>
+                                                                            <button type="button" class="btn-order-outline" onclick="Storefront.copyToClipboard('<?= $e($sepayQr['transferContent']) ?>', 'Đã chép nội dung CK!')">Chép nội dung</button>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            <?php elseif (($order['payment_status'] ?? '') === 'paid'): ?>
+                                                                <div class="profile-inline-note" style="margin:0;background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35);color:#10b981">
+                                                                    <strong>Admin đã duyệt xác nhận thanh toán</strong>
+                                                                    <?php if (!empty($order['payment_transaction_code'])): ?>
+                                                                        · Mã GD: <code><?= $e($order['payment_transaction_code']) ?></code>
+                                                                    <?php endif; ?>
+                                                                </div>
+                                                            <?php endif; ?>
+
+                                                            <?php if ($orderProofs): ?>
+                                                                <div style="display:grid;gap:8px">
+                                                                    <strong style="font-size:0.82rem">Lịch sử ảnh bill chuyển khoản đã tải lên (<?= $e(count($orderProofs)) ?>):</strong>
+                                                                    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">
+                                                                        <?php foreach ($orderProofs as $pf):
+                                                                            $pfStatus = (string)($pf['status'] ?? 'pending_review');
+                                                                            $pfLabel = $pfStatus === 'approved' ? 'Admin đã duyệt' : ($pfStatus === 'rejected' ? 'Cần tải lại' : 'Chờ Admin duyệt');
+                                                                            $pfColor = $pfStatus === 'approved' ? '#10b981' : ($pfStatus === 'rejected' ? '#ef4444' : 'var(--store-gold)');
+                                                                        ?>
+                                                                            <div style="display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-surface)">
+                                                                                <a href="<?= $e($pf['file_path']) ?>" target="_blank" rel="noopener">
+                                                                                    <img src="<?= $e($pf['file_path']) ?>" alt="Bill <?= $e($orderCode) ?>" style="width:58px;height:70px;object-fit:cover;border-radius:6px;border:1px solid var(--border-color)">
+                                                                                </a>
+                                                                                <div style="font-size:0.76rem;display:grid;gap:3px">
+                                                                                    <strong style="color:<?= $pfColor ?>"><?= $e($pfLabel) ?></strong>
+                                                                                    <span style="color:var(--text-muted)"><?= $e(date('d/m/Y H:i', strtotime((string)$pf['created_at']))) ?></span>
+                                                                                    <?php if (!empty($pf['note'])): ?><span>Ghi chú: <?= $e($pf['note']) ?></span><?php endif; ?>
+                                                                                    <?php if (!empty($pf['admin_note'])): ?><span style="color:<?= $pfColor ?>">Admin: <?= $e($pf['admin_note']) ?></span><?php endif; ?>
+                                                                                </div>
+                                                                            </div>
+                                                                        <?php endforeach; ?>
+                                                                    </div>
+                                                                </div>
+                                                            <?php endif; ?>
+
+                                                            <?php if ($isQrPending): ?>
+                                                                <form method="post" action="auth.php" enctype="multipart/form-data" style="border-top:1px dashed var(--border-color);padding-top:12px;display:grid;gap:10px">
+                                                                    <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                                                                    <input type="hidden" name="action" value="customer_payment_proof_upload">
+                                                                    <input type="hidden" name="order_code" value="<?= $e($orderCode) ?>">
+                                                                    <strong style="font-size:0.84rem;color:var(--text-primary)">Tải ảnh bill chuyển khoản lên (chờ Admin xác nhận)</strong>
+                                                                    <div class="checkout-form-grid">
+                                                                        <div>
+                                                                            <label class="checkout-label">Ảnh chụp bill ngân hàng (JPG/PNG/WEBP, tối đa 5MB) <span class="required">*</span></label>
+                                                                            <input type="file" name="bill_image" accept="image/jpeg,image/png,image/webp" required class="checkout-input" style="padding:7px 10px;">
+                                                                        </div>
+                                                                        <div>
+                                                                            <label class="checkout-label">Ghi chú / Mã GD (tùy chọn)</label>
+                                                                            <input type="text" name="note" maxlength="300" class="checkout-input" placeholder="VD: Đã CK lúc 13:05 từ MB...">
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="profile-drawer-btns">
+                                                                        <button type="submit" class="btn-order-confirm">Tải Bill Lên Xác Minh</button>
+                                                                    </div>
+                                                                </form>
+                                                            <?php endif; ?>
+                                                        </div>
+                                                    </div>
+                                                <?php endif; ?>
 
                                                 <?php if ($canDirectCancel): ?>
                                                     <div id="cancel-panel-<?= $e($safeDomId) ?>" class="profile-action-drawer" hidden>

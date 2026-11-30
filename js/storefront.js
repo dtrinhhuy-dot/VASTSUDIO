@@ -35,7 +35,8 @@
             pdpProduct: null,
             pdpSelectedSize: null,
             pdpSelectedColor: null,
-            pdpQty: 1
+            pdpQty: 1,
+            sepayPollTimer: null
         },
 
         // --- INIT STOREFRONT ---
@@ -66,6 +67,12 @@
 
         loadData() {
             if (window.StoreModel) {
+                if (typeof window.__VAST_SESSION_USER__ !== 'undefined') {
+                    window.StoreModel.setCurrentUser(window.__VAST_SESSION_USER__);
+                }
+                if (window.__VAST_LIVE_CATALOG__) {
+                    window.StoreModel.syncLiveCatalog(window.__VAST_LIVE_CATALOG__);
+                }
                 this.state.products = window.StoreModel.getProducts();
                 this.state.collections = window.StoreModel.getCollections();
                 this.state.coupons = window.StoreModel.getCoupons();
@@ -238,7 +245,7 @@
                 gap: 8px;
                 opacity: 0;
                 transform: translateY(12px);
-                transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+                transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
                 pointer-events: auto;
             `;
 
@@ -261,12 +268,29 @@
             }, 3200);
         },
 
+        isCustomerLoggedIn() {
+            return Boolean(window.StoreModel?.getCurrentUser());
+        },
+
+        customerLoginUrl() {
+            const currentPage = `${window.location.pathname.split('/').pop() || 'index.php'}${window.location.search}`;
+            return `auth.php?tab=login&redirect=${encodeURIComponent(currentPage)}`;
+        },
+
+        requireCustomerLogin() {
+            if (this.isCustomerLoggedIn()) return true;
+            window.location.href = this.customerLoginUrl();
+            return false;
+        },
+
         // --- RENDER SINGLE PRODUCT CARD ---
         renderProductCard(product) {
             const isWish = window.StoreModel ? window.StoreModel.isInWishlist(product.id) : false;
             const hasSale = product.originalPrice && product.originalPrice > product.price;
             const discountPercent = hasSale ? Math.round((1 - product.price / product.originalPrice) * 100) : 0;
-            const isLowStock = product.stock <= 5;
+            const stock = Math.max(0, Number(product.stock) || 0);
+            const isOutOfStock = stock === 0;
+            const isLowStock = stock > 0 && stock <= 5;
             const isHot = (product.salesCount || 0) >= 80;
 
             // Color dots
@@ -293,7 +317,9 @@
                         <div class="card-badges">
                             ${hasSale ? `<span class="badge-sale">-${discountPercent}%</span>` : ''}
                             ${isHot ? `<span class="badge-tag-hot">HOT</span>` : ''}
-                            ${isLowStock ? `<span class="badge-low-stock">Chỉ còn ${product.stock}</span>` : ''}
+                            ${isOutOfStock
+                                ? '<span class="badge-out-of-stock">HẾT HÀNG</span>'
+                                : (isLowStock ? `<span class="badge-low-stock">Chỉ còn ${stock}</span>` : '')}
                         </div>
 
                         <button class="card-btn-wishlist ${isWish ? 'active' : ''}" 
@@ -303,12 +329,15 @@
                         </button>
 
                         <div class="card-action-bar">
-                            <button class="btn-card-quickview" onclick="Storefront.openQuickView('${product.id}')" title="Xem nhanh" aria-label="Xem nhanh">
+                            <button class="btn-card-quickview" onclick="Storefront.openQuickView('${product.id}')"
+                                    title="Xem nhanh" aria-label="Xem nhanh ${this.escapeHtml(product.name)}">
                                 ${window.ICONS?.eye || ''}
                             </button>
-                            <button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')">
-                                ${window.ICONS?.shoppingBag || ''} Thêm giỏ
-                            </button>
+                            ${isOutOfStock
+                                ? `<button class="btn-card-addcart" disabled title="Sản phẩm đã hết hàng">${window.ICONS?.shoppingBag || ''} Hết hàng</button>`
+                                : (this.isCustomerLoggedIn()
+                                    ? `<button class="btn-card-addcart" onclick="Storefront.quickAddToCart('${product.id}')" title="Thêm vào giỏ hàng">${window.ICONS?.shoppingBag || ''} Thêm giỏ</button>`
+                                    : `<a class="btn-card-addcart" href="${this.customerLoginUrl()}" style="text-decoration:none">Đăng nhập để mua</a>`)}
                         </div>
                     </div>
 
@@ -329,7 +358,9 @@
                             <div class="card-colors-row" title="Màu sắc sẵn có">
                                 ${colorsHtml}
                             </div>
-                            <span class="card-stock-hint">Đã bán ${product.salesCount || 0}</span>
+                            <span class="card-stock-hint ${isOutOfStock ? 'out-of-stock' : ''}">
+                                ${isOutOfStock ? 'Hết hàng' : `Còn ${stock} sản phẩm`}
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -663,7 +694,7 @@
             if (result.length === 0) {
                 container.innerHTML = `
                     <div class="empty-shop-state">
-                        <div class="empty-shop-icon">${window.ICONS?.package || '📦'}</div>
+                        <div class="empty-shop-icon">${window.ICONS?.package || ''}</div>
                         <h3 style="margin:0; font-family: var(--store-font-heading);">Không tìm thấy sản phẩm</h3>
                         <p style="color:var(--text-muted); margin:0;">Không có sản phẩm nào phù hợp với các tiêu chí bạn đã chọn.</p>
                         <button class="btn-hero-primary" onclick="Storefront.resetFilters()" style="padding:10px 20px; font-size:0.88rem;">
@@ -784,6 +815,12 @@
             this.state.pdpQty = 1;
 
             this.renderPDPDetails(product);
+            if (!this.isCustomerLoggedIn() && (Number(product.stock) || 0) > 0) {
+                const purchaseActions = document.getElementById('pdp-purchase-actions');
+                if (purchaseActions) {
+                    purchaseActions.innerHTML = `<a class="btn-pdp-buy-now" href="${this.customerLoginUrl()}" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none">Đăng nhập để đặt hàng</a>`;
+                }
+            }
             this.renderPDPReviews(product.id);
             this.renderPDPRelated(product);
         },
@@ -833,8 +870,14 @@
             if (stockEl) {
                 stockEl.innerHTML = product.stock > 0 
                     ? `<span style="color:var(--store-emerald); font-weight:700;">● Còn hàng (${product.stock} sản phẩm sẵn có)</span>` 
-                    : `<span style="color:var(--store-red); font-weight:700;">● Tạm hết hàng</span>`;
+                    : `<span style="color:var(--store-red); font-weight:700;">● HẾT HÀNG</span>`;
             }
+            const pdpActions = document.querySelectorAll('.btn-pdp-add-cart, .btn-pdp-buy-now');
+            pdpActions.forEach(button => {
+                button.disabled = (Number(product.stock) || 0) <= 0;
+                button.style.opacity = (Number(product.stock) || 0) <= 0 ? '0.58' : '';
+                button.style.cursor = (Number(product.stock) || 0) <= 0 ? 'not-allowed' : '';
+            });
 
             // Price
             const hasSale = product.originalPrice && product.originalPrice > product.price;
@@ -907,15 +950,18 @@
         },
 
         selectPDPSize(size, btn) {
+            if (btn && btn.disabled) return;
             this.state.pdpSelectedSize = size;
             const label = document.getElementById('pdp-selected-size-label');
             if (label) label.textContent = size;
 
             btn.parentElement.querySelectorAll('.quickview-pill-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
+            this.syncPDPVariantStock();
         },
 
         selectPDPColor(color, btn) {
+            if (btn && btn.disabled) return;
             this.state.pdpSelectedColor = color;
             const label = document.getElementById('pdp-selected-color-label');
             if (label) label.textContent = color;
@@ -931,36 +977,70 @@
         },
 
         adjustPDPQty(delta) {
-            this.state.pdpQty = Math.max(1, this.state.pdpQty + delta);
+            const product = this.state.pdpProduct;
+            const maxStock = product && window.StoreModel
+                ? window.StoreModel.getVariantStock(product, this.state.pdpSelectedSize, this.state.pdpSelectedColor)
+                : 99;
+            const next = Math.max(1, this.state.pdpQty + delta);
+            if (maxStock > 0 && next > maxStock) {
+                this.showToast(`Số lượng tối đa cho phân loại này là ${maxStock}`, 'error');
+                this.state.pdpQty = maxStock;
+            } else {
+                this.state.pdpQty = next;
+            }
             const display = document.getElementById('pdp-qty-display');
             if (display) display.textContent = this.state.pdpQty;
         },
 
         submitPDPAddToCart() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.pdpProduct;
             if (!product || !window.StoreModel) return;
+            const maxStock = window.StoreModel.getVariantStock(product, this.state.pdpSelectedSize, this.state.pdpSelectedColor);
+            if (maxStock <= 0) {
+                this.showToast('Phân loại bạn chọn đã hết hàng!', 'error');
+                return;
+            }
+            if (this.state.pdpQty > maxStock) {
+                this.showToast(`Chỉ còn ${maxStock} sản phẩm cho phân loại này!`, 'error');
+                return;
+            }
 
-            window.StoreModel.addToCart(
+            const added = window.StoreModel.addToCart(
                 product,
                 this.state.pdpSelectedSize,
                 this.state.pdpSelectedColor,
                 this.state.pdpQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.showToast(`Đã thêm ${this.state.pdpQty}x "${product.name}" vào giỏ hàng`, 'success');
             this.openCart();
         },
 
         submitPDPBuyNow() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.pdpProduct;
             if (!product || !window.StoreModel) return;
+            const maxStock = window.StoreModel.getVariantStock(product, this.state.pdpSelectedSize, this.state.pdpSelectedColor);
+            if (maxStock <= 0 || this.state.pdpQty > maxStock) {
+                this.showToast(maxStock <= 0 ? 'Phân loại bạn chọn đã hết hàng!' : `Chỉ còn ${maxStock} sản phẩm cho phân loại này!`, 'error');
+                return;
+            }
 
-            window.StoreModel.addToCart(
+            const added = window.StoreModel.addToCart(
                 product,
                 this.state.pdpSelectedSize,
                 this.state.pdpSelectedColor,
                 this.state.pdpQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.openCheckoutModal();
         },
@@ -1000,7 +1080,7 @@
                                 </div>
                             </div>
                             <div style="color:#f59e0b; font-size:0.85rem;">
-                                ${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}
+                                ${'★'.repeat(r.rating)}<span style="opacity:.25">${'★'.repeat(5 - r.rating)}</span>
                             </div>
                         </div>
                         <p style="margin:0; font-size:0.9rem; color:var(--text-secondary); line-height:1.5;">
@@ -1085,20 +1165,26 @@
             this.searchOrder(code);
         },
 
-        searchOrder(query) {
-            if (!window.StoreModel) return;
+        async searchOrder(query) {
             const container = document.getElementById('tracking-result-container');
             if (!container) return;
 
-            const q = query.trim().toUpperCase();
-            const allOrders = window.StoreModel.getOrders();
+            const q = query.trim();
+            container.innerHTML = `<div class="empty-shop-state" style="margin-top:20px;"><p style="color:var(--text-muted);margin:0;">Đang tra cứu đơn hàng...</p></div>`;
 
-            // Match by Order ID or Phone number
-            let order = allOrders.find(o => o.id.toUpperCase() === q);
-            if (!order) {
-                // Try phone search
-                const cleanQ = q.replace(/\s+/g, '');
-                order = allOrders.find(o => (o.customerPhone || '').replace(/\s+/g, '').includes(cleanQ));
+            let order = null;
+            try {
+                const res = await fetch(`api.php?action=order_track&q=${encodeURIComponent(q)}`);
+                const payload = await res.json();
+                if (payload && payload.ok && payload.order) {
+                    order = payload.order;
+                }
+            } catch (err) {
+                if (window.StoreModel) {
+                    const allOrders = window.StoreModel.getOrders();
+                    const up = q.toUpperCase();
+                    order = allOrders.find(o => o.id.toUpperCase() === up);
+                }
             }
 
             if (!order) {
@@ -1114,89 +1200,111 @@
                 return;
             }
 
-            // Render order details
             this.renderTrackingDetails(order, container);
         },
 
         renderTrackingDetails(order, container) {
-            // Status mapping & step calculation
-            let stepIndex = 1;
-            let statusBadge = '<span class="badge badge-warning">Chờ xác nhận</span>';
-
-            if (order.orderStatus === 'pending') {
-                stepIndex = 1;
-                statusBadge = '<span class="badge badge-warning">Chờ xử lý</span>';
-            } else if (order.orderStatus === 'processing') {
-                stepIndex = 2;
-                statusBadge = '<span class="badge badge-info">Đang đóng gói</span>';
-            } else if (order.orderStatus === 'shipping') {
-                stepIndex = 3;
-                statusBadge = '<span class="badge badge-purple">Đang vận chuyển</span>';
-            } else if (order.orderStatus === 'completed') {
-                stepIndex = 4;
-                statusBadge = '<span class="badge badge-success">Giao thành công</span>';
-            } else if (order.orderStatus === 'cancelled') {
-                stepIndex = 0;
-                statusBadge = '<span class="badge badge-danger">Đã hủy đơn</span>';
-            }
-
-            const canCancel = order.orderStatus === 'pending';
+            const statusStyleMap = {
+                pending: ['Chờ xác nhận', 'badge-warning', 1],
+                confirmed: ['Đã xác nhận', 'badge-info', 2],
+                processing: ['Đang xử lý', 'badge-purple', 2],
+                shipping: ['Đang giao hàng', 'badge-info', 3],
+                delivered: ['Giao hàng thành công', 'badge-success', 4],
+                awaiting_confirmation: ['Chờ xác nhận nhận hàng', 'badge-warning', 4],
+                completed: ['Hoàn tất', 'badge-success', 5],
+                cancel_requested: ['Yêu cầu hủy', 'badge-danger', 1],
+                cancelled: ['Đã hủy', 'badge-danger', 0],
+                return_requested: ['Yêu cầu đổi trả', 'badge-warning', 4],
+                return_awaiting_shipment: ['Chờ gửi hàng đổi trả', 'badge-purple', 4],
+                return_received: ['Đã nhận hàng đổi trả', 'badge-info', 4],
+                return_completed: ['Đổi trả hoàn tất', 'badge-success', 5]
+            };
+            const stInfo = statusStyleMap[order.orderStatus] || [order.statusLabel || order.orderStatus, 'badge-warning', 1];
+            const statusBadge = `<span class="badge ${stInfo[1]}">${stInfo[0]}</span>`;
+            const requiresPay = this.shouldShowPaymentStep(order);
+            const payBadgeClass = order.paymentStatus === 'paid'
+                ? 'badge-success'
+                : (order.paymentStage === 'proof_rejected' ? 'badge-danger' : (order.paymentStage === 'sepay_detected' ? 'badge-info' : 'badge-warning'));
+            const payStageBadge = order.paymentStageLabel
+                ? `<span class="badge ${payBadgeClass}" id="tracking-payment-stage-badge">${this.escapeHtml(order.paymentStageLabel)}</span>`
+                : '';
+            const stepIndex = stInfo[2];
+            const historyHtml = Array.isArray(order.history) && order.history.length > 0
+                ? `<div style="padding:18px 32px; border-top:1px solid var(--border-subtle);">
+                        <h4 style="font-family:var(--store-font-heading); margin:0 0 12px; font-size:0.98rem;">Lịch sử xử lý đơn hàng</h4>
+                        <div style="display:grid; gap:8px;">
+                            ${order.history.map(h => `
+                                <div style="display:flex; justify-content:space-between; gap:12px; font-size:0.82rem; padding:8px 12px; background:var(--bg-subtle); border-radius:var(--radius-sm);">
+                                    <div>
+                                        <strong style="color:var(--text-primary);">${h.statusLabel || h.status}</strong>
+                                        <span style="color:var(--text-muted);"> • ${h.actor || 'Hệ thống'}</span>
+                                        ${h.note ? `<div style="color:var(--text-secondary); margin-top:2px;">${h.note}</div>` : ''}
+                                    </div>
+                                    <span style="color:var(--text-muted); white-space:nowrap;">${h.createdAt || ''}</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                   </div>`
+                : '';
 
             container.innerHTML = `
                 <div class="tracking-result-box">
                     <div class="tracking-header-row">
                         <div>
-                            <span style="font-size:0.78rem; text-transform:uppercase; color:var(--text-muted); font-weight:700;">Chi tiết đơn hàng</span>
+                            <span style="font-size:0.8rem; color:var(--text-muted); font-weight:500;">Chi tiết đơn hàng</span>
                             <h2 style="font-family:var(--store-font-heading); margin:4px 0 0; font-size:1.6rem; color:var(--text-primary);">
                                 ${order.id}
                             </h2>
                             <span style="font-size:0.82rem; color:var(--text-muted);">Ngày đặt: ${order.createdAt}</span>
                         </div>
-                        <div style="display:flex; align-items:center; gap:12px;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                             ${statusBadge}
-                            ${canCancel ? `
-                                <button class="btn-reset-filters" style="width:auto; padding:6px 14px;" onclick="Storefront.handleCancelOrder('${order.id}')">
-                                    Hủy đơn này
-                                </button>
+                            ${payStageBadge}
+                            ${requiresPay ? `
+                                <a href="checkout.php?order=${encodeURIComponent(order.id)}" class="btn-hero-primary" style="padding:7px 14px; font-size:0.8rem; text-decoration:none;">
+                                    Mở Bước Thanh Toán
+                                </a>
                             ` : ''}
+                            <a href="auth.php?detail_order=${encodeURIComponent(order.id)}" class="btn-reset-filters" style="width:auto; padding:6px 14px; text-decoration:none;">
+                                Thao tác trong Tài khoản
+                            </a>
                         </div>
                     </div>
 
                     ${order.orderStatus !== 'cancelled' ? `
-                        <!-- Timeline Stages -->
                         <div class="tracking-timeline-box">
                             <div class="timeline-steps-track">
                                 <div class="timeline-step-item ${stepIndex >= 1 ? (stepIndex > 1 ? 'completed' : 'active') : ''}">
                                     <div class="step-circle">${stepIndex > 1 ? '✓' : '1'}</div>
                                     <span class="step-label">Đặt hàng</span>
-                                    <span class="step-time">Đã ghi nhận</span>
+                                    <span class="step-time">Chờ xác nhận</span>
                                 </div>
                                 <div class="timeline-step-item ${stepIndex >= 2 ? (stepIndex > 2 ? 'completed' : 'active') : ''}">
                                     <div class="step-circle">${stepIndex > 2 ? '✓' : '2'}</div>
-                                    <span class="step-label">Chuẩn bị kiện</span>
+                                    <span class="step-label">Xác nhận &amp; Xử lý</span>
                                     <span class="step-time">Kho VAST</span>
                                 </div>
                                 <div class="timeline-step-item ${stepIndex >= 3 ? (stepIndex > 3 ? 'completed' : 'active') : ''}">
                                     <div class="step-circle">${stepIndex > 3 ? '✓' : '3'}</div>
                                     <span class="step-label">Đang giao</span>
-                                    <span class="step-time">Giao hỏa tốc</span>
+                                    <span class="step-time">Đơn vị vận chuyển</span>
                                 </div>
-                                <div class="timeline-step-item ${stepIndex >= 4 ? 'completed' : ''}">
-                                    <div class="step-circle">4</div>
-                                    <span class="step-label">Thành công</span>
-                                    <span class="step-time">Đã nhận hàng</span>
+                                <div class="timeline-step-item ${stepIndex >= 4 ? (stepIndex > 4 ? 'completed' : 'active') : ''}">
+                                    <div class="step-circle">${stepIndex > 4 ? '✓' : '4'}</div>
+                                    <span class="step-label">Giao thành công</span>
+                                    <span class="step-time">${stepIndex >= 5 ? 'Khách đã xác nhận' : 'Chờ khách xác nhận'}</span>
                                 </div>
                             </div>
                         </div>
                     ` : `
                         <div style="padding:20px 32px; background:rgba(239,68,68,0.1); color:var(--store-red); font-size:0.9rem; font-weight:600;">
-                            Đơn hàng này đã bị hủy. Nếu có bất kỳ thắc mắc nào, vui lòng liên hệ hotline 0988.123.456 để được hỗ trợ.
+                            Đơn hàng này đã bị hủy.${order.cancelReason ? ' Lý do: ' + order.cancelReason : ''}
                         </div>
                     `}
 
-                    <!-- Body Details -->
+                    ${historyHtml}
+
                     <div class="tracking-body-grid">
-                        <!-- Items -->
                         <div>
                             <h4 style="font-family:var(--store-font-heading); margin:0 0 16px; font-size:1.05rem;">Sản phẩm trong kiện (${(order.items || []).length})</h4>
                             <div style="display:flex; flex-direction:column; gap:14px;">
@@ -1206,9 +1314,9 @@
                                         <div style="flex:1;">
                                             <h5 style="margin:0 0 4px; font-size:0.9rem; color:var(--text-primary);">${item.name}</h5>
                                             <div style="font-size:0.78rem; color:var(--text-muted);">
-                                                Size: <strong>${item.size}</strong> • Màu: <strong>${item.color}</strong> • SL: <strong>x${item.quantity}</strong>
+                                                ${item.sku ? `SKU: <strong>${item.sku}</strong> • ` : ''}Size: <strong>${item.size || '—'}</strong> • Màu: <strong>${item.color || '—'}</strong> • SL: <strong>×${item.quantity}</strong>
                                             </div>
-                                            <div style="font-family:var(--store-font-heading); font-weight:800; font-size:0.92rem; margin-top:2px;">
+                                            <div style="font-family:var(--store-font-heading); font-weight:600; font-size:0.92rem; margin-top:2px; font-variant-numeric:tabular-nums;">
                                                 ${this.formatMoney(item.price * item.quantity)}
                                             </div>
                                         </div>
@@ -1217,10 +1325,9 @@
                             </div>
                         </div>
 
-                        <!-- Customer & Financial -->
                         <div style="background:var(--bg-subtle); border-radius:var(--radius-md); padding:20px; display:flex; flex-direction:column; gap:16px;">
                             <div>
-                                <span style="font-size:0.75rem; text-transform:uppercase; color:var(--text-muted); font-weight:700;">Người nhận hàng</span>
+                                <span style="font-size:0.78rem; color:var(--text-muted); font-weight:500;">Người nhận hàng</span>
                                 <h4 style="margin:4px 0 2px; font-size:1rem; color:var(--text-primary);">${order.customerName}</h4>
                                 <div style="font-size:0.85rem; color:var(--text-secondary);">${order.customerPhone}</div>
                                 <div style="font-size:0.85rem; color:var(--text-secondary); margin-top:4px;">${order.shippingAddress}</div>
@@ -1242,15 +1349,320 @@
                                     <span style="color:var(--text-muted);">Phí vận chuyển:</span>
                                     <span>${order.shippingFee === 0 ? 'Miễn phí' : this.formatMoney(order.shippingFee)}</span>
                                 </div>
-                                <div style="display:flex; justify-content:space-between; border-top:1px dashed var(--border-color); padding-top:8px; font-weight:800; font-size:1.15rem; font-family:var(--store-font-heading); color:var(--text-primary);">
+                                <div style="display:flex; justify-content:space-between; border-top:1px dashed var(--border-color); padding-top:8px; font-weight:600; font-size:1.1rem; font-family:var(--store-font-heading); font-variant-numeric:tabular-nums; color:var(--text-primary);">
                                     <span>Tổng thanh toán:</span>
                                     <span style="color:var(--store-gold);">${this.formatMoney(order.total)}</span>
                                 </div>
                                 <div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">
-                                    Hình thức: <strong>${order.paymentMethod}</strong> (${order.paymentStatus})
+                                    Hình thức: <strong>${order.paymentMethod}</strong> (${order.paymentStatus === 'paid' ? '<strong style="color:#10b981">Đã thanh toán</strong>' : (order.paymentStatus || 'pending')})${order.transactionCode ? ` • Mã GD: <code>${order.transactionCode}</code>` : ''}
                                 </div>
                             </div>
                         </div>
+                    </div>
+
+                    ${(order.paymentStatus !== 'paid' && order.orderStatus !== 'cancelled' && !(order.paymentMethod || '').toLowerCase().includes('cod') && order.sepay) ? this.renderSepayCardHtml(order, order.sepay, 'margin:0 32px 24px;') : ''}
+                </div>
+            `;
+            if (order.paymentStatus !== 'paid' && order.orderStatus !== 'cancelled' && !(order.paymentMethod || '').toLowerCase().includes('cod')) {
+                this.startSepayPaymentPolling(order.id);
+            }
+        },
+
+        isOnlinePaymentOrder(order) {
+            if (!order) return false;
+            if (typeof order.requiresPaymentStep === 'boolean' && order.paymentStatus !== 'paid' && order.orderStatus !== 'cancelled') {
+                return order.requiresPaymentStep;
+            }
+            const pm = (order.paymentMethod ? String(order.paymentMethod) : '').toLowerCase();
+            return !pm.includes('cod');
+        },
+
+        shouldShowPaymentStep(order) {
+            if (!order || order.orderStatus === 'cancelled') return false;
+            if (order.paymentStatus === 'paid' || order.paymentStatus === 'refunded') return false;
+            if (typeof order.requiresPaymentStep === 'boolean') return order.requiresPaymentStep;
+            return this.isOnlinePaymentOrder(order);
+        },
+
+        getPaymentStepCopy(order) {
+            const stage = String(order?.paymentStage || '');
+            const iconClock = window.ICONS?.clock || '';
+            const iconAlert = window.ICONS?.alertTriangle || '';
+            const iconReceipt = window.ICONS?.receipt || '';
+            const iconCard = window.ICONS?.creditCard || '';
+            if (stage === 'sepay_detected') {
+                return {
+                    icon: iconClock,
+                    badgeClass: '',
+                    pillClass: 'is-info',
+                    pillText: order.paymentStageLabel || 'SePay đã nhận tiền — Chờ Admin duyệt',
+                    kicker: 'Bước 3 · Đối soát SePay',
+                    title: 'SePay đã ghi nhận chuyển khoản',
+                    desc: 'Hệ thống đã nhận biến động số dư đúng số tiền. Đơn hàng đang ở hàng đợi Admin kiểm tra và duyệt xác nhận trước khi đóng gói.',
+                };
+            }
+            if (stage === 'proof_rejected') {
+                const latestAdminNote = order?.paymentProofs?.[0]?.adminNote || '';
+                return {
+                    icon: iconAlert,
+                    badgeClass: 'is-rejected',
+                    pillClass: 'is-danger',
+                    pillText: order.paymentStageLabel || 'Bill bị từ chối — Cần gửi lại',
+                    kicker: 'Bước 3 · Cần gửi lại bill thanh toán',
+                    title: 'Admin cần kiểm tra lại bill chuyển khoản',
+                    desc: latestAdminNote
+                        ? `Lý do Admin ghi nhận: "${latestAdminNote}". Vui lòng kiểm tra giao dịch và tải lại ảnh bill rõ nét hơn bên dưới.`
+                        : 'Ảnh bill trước đó chưa đủ thông tin đối soát. Vui lòng kiểm tra và tải lại ảnh bill rõ nét hơn bên dưới.',
+                };
+            }
+            if (stage === 'proof_uploaded' || (Array.isArray(order?.paymentProofs) && order.paymentProofs.length > 0)) {
+                return {
+                    icon: iconReceipt,
+                    badgeClass: '',
+                    pillClass: '',
+                    pillText: order.paymentStageLabel || 'Đã gửi bill — Chờ Admin duyệt',
+                    kicker: 'Bước 3 · Chờ Admin duyệt bill',
+                    title: 'Đã nhận ảnh bill — Chờ Admin duyệt',
+                    desc: 'Đã ghi nhận ảnh bill chuyển khoản của bạn. Admin sẽ đối soát giao dịch và duyệt xác nhận, trang này sẽ tự động chuyển sang Bước 4.',
+                };
+            }
+            return {
+                icon: iconCard,
+                badgeClass: '',
+                pillClass: '',
+                pillText: order?.paymentStageLabel || 'Chờ khách thanh toán QR & tải bill',
+                kicker: 'Bước 3 · Thanh toán đơn hàng',
+                title: 'Thanh toán đơn hàng qua VietQR',
+                desc: 'Đơn hàng đang ở trạng thái chờ thanh toán. Quét mã QR SePay bên dưới để chuyển khoản và tải ảnh bill lên để Admin duyệt xác nhận.',
+            };
+        },
+
+        updateCheckoutProgressBar(stage) {
+            const setStep = (el, state, numFallback) => {
+                if (!el) return;
+                el.classList.remove('done', 'active', 'is-pending-payment');
+                if (state) el.classList.add(state);
+                const numEl = el.querySelector('.checkout-step-num');
+                if (!numEl) return;
+                if (state === 'done') {
+                    numEl.innerHTML = window.ICONS?.check || '✓';
+                } else {
+                    numEl.textContent = numFallback;
+                }
+            };
+            const setDiv = (el, mode) => {
+                if (!el) return;
+                el.classList.remove('active', 'is-waiting');
+                if (mode) el.classList.add(mode);
+            };
+
+            const sCart = document.getElementById('step-indicator-cart');
+            const dCheckout = document.getElementById('step-divider-checkout');
+            const sCheckout = document.getElementById('step-indicator-checkout');
+            const dPayment = document.getElementById('step-divider-payment');
+            const sPayment = document.getElementById('step-indicator-payment');
+            const dSuccess = document.getElementById('step-divider-success');
+            const sSuccess = document.getElementById('step-indicator-success');
+
+            if (stage === 'payment') {
+                setStep(sCart, 'done', '1');
+                setDiv(dCheckout, 'active');
+                setStep(sCheckout, 'done', '2');
+                setDiv(dPayment, 'is-waiting');
+                setStep(sPayment, 'is-pending-payment', '3');
+                setDiv(dSuccess, '');
+                setStep(sSuccess, '', '4');
+                return;
+            }
+            if (stage === 'success') {
+                setStep(sCart, 'done', '1');
+                setDiv(dCheckout, 'active');
+                setStep(sCheckout, 'done', '2');
+                setDiv(dPayment, 'active');
+                setStep(sPayment, 'done', '3');
+                setDiv(dSuccess, 'active');
+                setStep(sSuccess, 'done', '4');
+                return;
+            }
+            setStep(sCart, 'done', '1');
+            setDiv(dCheckout, 'active');
+            setStep(sCheckout, 'active', '2');
+            setDiv(dPayment, '');
+            setStep(sPayment, '', '3');
+            setDiv(dSuccess, '');
+            setStep(sSuccess, '', '4');
+        },
+
+        buildSepayQrUrls(amount = 0, orderCode = '') {
+            const storeSettings = window.StoreModel?.getSettings() || {};
+            const sepayCfg = storeSettings.sepay || {};
+            const bankCode = sepayCfg.bankCode || 'MBBank';
+            const acc = (sepayCfg.bankAccountClean || storeSettings.bankAccount || '207987').replace(/\s+/g, '');
+            const owner = sepayCfg.bankOwner || storeSettings.bankOwner || 'CONG TY TNHH VAST STUDIO VIETNAM';
+            const cleanAmount = Math.max(0, Math.round(Number(amount) || 0));
+            const normCode = orderCode ? String(orderCode).replace(/[^A-Za-z0-9]/g, '').toUpperCase() : '';
+
+            const primaryParams = new URLSearchParams({
+                bank: bankCode,
+                acc: acc,
+                template: 'compact',
+                showinfo: 'true',
+                holder: owner,
+            });
+            if (cleanAmount > 0) primaryParams.set('amount', String(cleanAmount));
+            if (normCode) primaryParams.set('des', normCode);
+
+            const fallbackParams = new URLSearchParams({
+                acc: acc,
+                bank: bankCode,
+                template: 'compact',
+            });
+            if (cleanAmount > 0) fallbackParams.set('amount', String(cleanAmount));
+            if (normCode) fallbackParams.set('des', normCode);
+
+            return {
+                qrUrl: `https://vietqr.app/img?${primaryParams.toString()}`,
+                fallbackQrUrl: `https://qr.sepay.vn/img?${fallbackParams.toString()}`,
+                bankCode,
+                bankName: sepayCfg.bankName || storeSettings.bankName || bankCode,
+                bankAccount: sepayCfg.bankAccount || storeSettings.bankAccount || acc,
+                bankAccountClean: acc,
+                bankOwner: owner,
+                transferContent: normCode,
+                isDemoAccount: !acc || acc === '998877665500',
+                webhookConfigured: !!sepayCfg.webhookConfigured,
+                apiSyncConfigured: !!sepayCfg.apiSyncConfigured,
+                canLocalSimulate: !!sepayCfg.canLocalSimulate,
+            };
+        },
+
+        buildFallbackSepayData(order) {
+            const base = this.buildSepayQrUrls(order?.total || 0, order?.id || '');
+            return order.sepay || base;
+        },
+
+        renderSepayProofSectionHtml(order, isPaid) {
+            const proofs = Array.isArray(order.paymentProofs) ? order.paymentProofs : [];
+            const proofItemsHtml = proofs.length > 0 ? `
+                <div class="sepay-bill-list">
+                    <div class="sepay-bill-list-title">Ảnh bill chuyển khoản đã tải lên (${proofs.length})</div>
+                    <div class="sepay-bill-grid">
+                        ${proofs.map(pf => {
+                            const st = String(pf.status || 'pending_review');
+                            const stLabel = st === 'approved' ? 'Admin đã duyệt' : (st === 'rejected' ? 'Admin từ chối — Cần tải lại' : 'Chờ Admin duyệt');
+                            const stClass = st === 'approved' ? 'is-approved' : (st === 'rejected' ? 'is-rejected' : 'is-pending');
+                            return `
+                                <div class="sepay-bill-item">
+                                    <a href="${this.escapeHtml(pf.filePath)}" target="_blank" rel="noopener" title="Xem ảnh gốc">
+                                        <img src="${this.escapeHtml(pf.filePath)}" alt="Bill ${this.escapeHtml(order.id)}">
+                                    </a>
+                                    <div class="sepay-bill-meta">
+                                        <span class="sepay-bill-badge ${stClass}">${this.escapeHtml(stLabel)}</span>
+                                        <div class="sepay-bill-time">${this.escapeHtml(pf.createdAt || '')}</div>
+                                        ${pf.note ? `<div class="sepay-bill-note">Ghi chú: ${this.escapeHtml(pf.note)}</div>` : ''}
+                                        ${pf.adminNote ? `<div class="sepay-bill-admin-note">Admin: ${this.escapeHtml(pf.adminNote)}</div>` : ''}
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            ` : '';
+
+            if (isPaid || order.orderStatus === 'cancelled') {
+                return proofItemsHtml ? `<div class="sepay-bill-box">${proofItemsHtml}</div>` : '';
+            }
+
+            return `
+                <div class="sepay-bill-box" id="sepay-bill-upload-box">
+                    ${proofItemsHtml}
+                    <form class="sepay-bill-form" onsubmit="Storefront.submitPaymentProofUpload(event, '${this.escapeHtml(order.id)}')">
+                        <div class="sepay-bill-form-head">
+                            <strong>Tải ảnh bill chuyển khoản lên (Chờ Admin duyệt)</strong>
+                            <span>Đính kèm ảnh chụp giao dịch thành công để tránh tranh chấp cho cả hai bên khi Admin chưa xác nhận.</span>
+                        </div>
+                        <div class="sepay-upload-zone">
+                            <label class="sepay-upload-label" for="bill-file-input-${this.escapeHtml(order.id)}" id="bill-upload-label-${this.escapeHtml(order.id)}">
+                                <span data-icon="upload" aria-hidden="true"></span>
+                                <span>Chọn ảnh chuyển khoản</span>
+                                <small>JPG, PNG, WEBP · Tối đa 5MB</small>
+                            </label>
+                            <input type="file" id="bill-file-input-${this.escapeHtml(order.id)}" name="bill_image" accept="image/jpeg,image/png,image/webp" required
+                                style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;"
+                                onchange="Storefront.onBillFileChange(this, '${this.escapeHtml(order.id)}')">
+                            <input type="text" name="note" maxlength="300" class="checkout-input" placeholder="Ghi chú / mã tham chiếu (tùy chọn)..." style="font-size:0.85rem;">
+                            <button type="submit" class="btn-hero-primary" style="justify-content:center;">
+                                <span data-icon="upload" aria-hidden="true"></span> Tải bill lên
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            `;
+        },
+
+        renderSepayCardHtml(order, sepayData, inlineStyle = '') {
+            const isPaid = order.paymentStatus === 'paid';
+            const sepayDetected = !!(sepayData.sepayDetected);
+            const detectedTx = sepayData.sepayDetectedTx || null;
+            const liveActions = `
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <button type="button" class="coupon-pill-btn" onclick="Storefront.checkSepayPaymentStatus('${order.id}', true)">Kiểm tra SePay</button>
+                    ${sepayData.canLocalSimulate ? `<button type="button" class="coupon-pill-btn" style="background:#10b981;color:#fff;border-color:#10b981;" onclick="Storefront.triggerLocalSepayTestPay('${order.id}', this)">Test giả lập SePay</button>` : ''}
+                </div>
+            `;
+            const statusBanner = isPaid
+                ? `<span style="display:inline-flex;align-items:center;gap:6px;">${window.ICONS?.checkCircle || ''} Admin đã duyệt xác nhận thanh toán${order.transactionCode ? ' · Mã GD: ' + this.escapeHtml(order.transactionCode) : ''}</span>`
+                : (sepayDetected
+                    ? `<span style="display:inline-flex;align-items:center;gap:6px;">${window.ICONS?.clock || ''} SePay đã ghi nhận chuyển khoản (+${this.formatMoney(detectedTx?.amount || order.total)}${detectedTx?.referenceCode ? ' · Mã GD: ' + this.escapeHtml(detectedTx.referenceCode) : ''}) — Chờ Admin duyệt</span>${liveActions}`
+                    : `<span style="display:inline-flex;align-items:center;gap:6px;">${window.ICONS?.clock || ''} Chờ thanh toán và Admin duyệt (tải ảnh bill bên dưới để đối chiếu)</span>${liveActions}`);
+
+            return `
+                <div class="vietqr-card" id="sepay-payment-card" ${inlineStyle ? `style="${inlineStyle}"` : ''}>
+                    <div class="vietqr-image-wrap">
+                        <img src="${sepayData.qrUrl}" onerror="this.onerror=null;this.src='${sepayData.fallbackQrUrl}';" alt="SePay VietQR ${order.id}">
+                        <div style="font-size:0.75rem; color:var(--text-muted); margin-top:8px;">
+                            Quét bằng app ngân hàng / MoMo (SePay VietQR)
+                        </div>
+                    </div>
+                    <div>
+                        <div class="sepay-status-banner ${isPaid ? 'is-paid' : 'is-waiting'}" id="sepay-live-status">
+                            ${statusBanner}
+                        </div>
+                        <h3 style="font-family:var(--store-font-heading); margin:0 0 8px; font-size:1.1rem; font-weight:500; color:var(--text-primary);">
+                            Thanh toán qua QR ngân hàng
+                        </h3>
+                        <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 14px;">
+                            Mở ứng dụng ngân hàng, quét mã QR đúng số tiền &amp; nội dung bên dưới. Sau khi chuyển khoản, hãy tải ảnh bill lên để Admin đối soát nhanh nhất.
+                        </p>
+                        <div class="bank-info-grid">
+                            <div class="bank-info-row">
+                                <span style="color:var(--text-muted);">Ngân hàng:</span>
+                                <strong>${sepayData.bankName}</strong>
+                            </div>
+                            <div class="bank-info-row">
+                                <span style="color:var(--text-muted);">Số tài khoản:</span>
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <strong style="font-family:monospace; color:var(--store-gold); font-size:1.05rem;">${sepayData.bankAccount}</strong>
+                                    <button type="button" class="coupon-pill-btn" style="padding:2px 6px;" onclick="Storefront.copyToClipboard('${sepayData.bankAccountClean}', 'Đã chép số tài khoản!')">Chép STK</button>
+                                </div>
+                            </div>
+                            <div class="bank-info-row">
+                                <span style="color:var(--text-muted);">Chủ tài khoản:</span>
+                                <strong>${sepayData.bankOwner}</strong>
+                            </div>
+                            <div class="bank-info-row">
+                                <span style="color:var(--text-muted);">Số tiền chuyển:</span>
+                                <strong style="font-family:var(--store-font-heading); color:var(--store-gold); font-size:1.1rem;">${this.formatMoney(order.total)}</strong>
+                            </div>
+                            <div class="bank-info-row">
+                                <span style="color:var(--text-muted);">Nội dung chuyển (bắt buộc):</span>
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <strong style="font-family:monospace; color:var(--store-gold); font-size:0.98rem;">${sepayData.transferContent}</strong>
+                                    <button type="button" class="coupon-pill-btn" style="padding:2px 6px;" onclick="Storefront.copyToClipboard('${sepayData.transferContent}', 'Đã chép nội dung chuyển tiền!')">Chép ND</button>
+                                </div>
+                            </div>
+                        </div>
+                        ${this.renderSepayProofSectionHtml(order, isPaid)}
                     </div>
                 </div>
             `;
@@ -1272,12 +1684,56 @@
         // ======================================================================
         // TRANG THANH TOÁN (CHECKOUT PAGE LOGIC)
         // ======================================================================
-        initCheckoutPage() {
+        async initCheckoutPage() {
             const container = document.getElementById('checkout-main-content');
             if (!container) return;
             if (!window.StoreModel) return;
 
+            const urlParams = new URLSearchParams(window.location.search);
+            const activeOrderCode = urlParams.get('order');
+            if (activeOrderCode) {
+                container.innerHTML = `<div class="checkout-empty-box"><p style="color:var(--text-muted);margin:0;">Đang tải thông tin thanh toán đơn #${activeOrderCode}...</p></div>`;
+                try {
+                    const res = await fetch(`api.php?action=order_track&q=${encodeURIComponent(activeOrderCode)}`);
+                    const payload = await res.json();
+                    if (payload && payload.ok && payload.order) {
+                        this.renderCheckoutOrderView(payload.order, payload.order.shippingAddress || '');
+                        return;
+                    }
+                } catch (err) {}
+            }
+            this.updateCheckoutProgressBar('checkout');
+
             // Default checkout state
+            if (!this.isCustomerLoggedIn()) {
+                container.innerHTML = `
+                    <div class="checkout-empty-box">
+                        <div class="empty-cart-icon-wrap">
+                            <span data-icon="user" style="font-size:36px;"></span>
+                        </div>
+                        <h2 style="font-family:var(--store-font-heading); margin:0 0 10px; font-size:1.6rem;">Đăng Nhập Để Đặt Hàng</h2>
+                        <p style="color:var(--text-secondary); margin:0 0 28px; font-size:0.95rem; max-width:440px; margin-inline:auto;">
+                            Bạn có thể xem sản phẩm khi chưa đăng nhập. Vui lòng đăng nhập hoặc tạo tài khoản để tiến hành thanh toán đơn hàng.
+                        </p>
+                        <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+                            <a href="${this.customerLoginUrl()}" class="btn-hero-primary" style="display:inline-flex; align-items:center; gap:8px; padding:14px 28px; text-decoration:none;">
+                                <span>Đăng Nhập / Đăng Ký</span>
+                            </a>
+                            <a href="products.php" class="btn-hero-outline" style="display:inline-flex; align-items:center; gap:8px; padding:14px 24px; text-decoration:none;">
+                                <span>Tiếp Tục Xem Sản Phẩm</span>
+                            </a>
+                        </div>
+                    </div>
+                `;
+                if (window.ICONS) {
+                    container.querySelectorAll('[data-icon]').forEach(el => {
+                        const iconName = el.getAttribute('data-icon');
+                        if (window.ICONS[iconName]) el.innerHTML = window.ICONS[iconName];
+                    });
+                }
+                return;
+            }
+
             if (!this.state.checkoutShipping) this.state.checkoutShipping = 'standard';
             if (!this.state.checkoutPayment) this.state.checkoutPayment = 'QR';
 
@@ -1304,6 +1760,17 @@
                     savedCustomer = JSON.parse(localStorage.getItem('vast_customer_info') || '{}');
                 } catch (err) {}
             }
+
+            const storeSettings = window.StoreModel.getSettings() || {};
+            const sepayCfg = storeSettings.sepay || {};
+            const checkoutBankName = sepayCfg.bankName || storeSettings.bankName || 'Vietcombank';
+            const checkoutBankAcc = sepayCfg.bankAccount || storeSettings.bankAccount || 'Chưa cấu hình STK';
+            const checkoutBankOwner = sepayCfg.bankOwner || storeSettings.bankOwner || 'CONG TY TNHH VAST STUDIO VIETNAM';
+            const checkoutCoupons = (window.StoreModel.getCoupons() || []).filter(c => c.status === 'active').slice(0, 4);
+            const couponSuggestionsHtml = checkoutCoupons.map(c => {
+                const desc = c.type === 'percent' ? `-${c.value}%` : `-${this.formatMoney(c.value)}`;
+                return `<button type="button" class="coupon-pill-btn" title="${c.description || ''}" onclick="Storefront.applySuggestedCoupon('${c.code}')">${c.code} (${desc})</button>`;
+            }).join('');
 
             // 3. Render 2-column checkout layout
             container.innerHTML = `
@@ -1412,18 +1879,29 @@
                                            ${this.state.checkoutPayment === 'QR' ? 'checked' : ''}>
                                     <div class="method-choice-content">
                                         <div class="method-choice-title">
-                                            <span>Chuyển khoản QR Ngân hàng (VietQR)</span>
+                                            <span>Chuyển khoản QR Ngân hàng (SePay VietQR)</span>
                                             <span class="method-badge-rec">Khuyên Dùng</span>
                                         </div>
                                         <p class="method-choice-desc">
-                                            Quét mã VietQR tự động qua app bất kỳ ngân hàng nào (Vietcombank, MB, Techcombank, ACB...). Hệ thống tự xác nhận đơn tức thì.
+                                            Quét mã VietQR qua app ngân hàng bất kỳ. Sau khi chuyển khoản, đơn hàng có mục tải ảnh bill lên để Admin đối soát và duyệt xác nhận, tránh tranh chấp cho 2 bên.
                                         </p>
                                         <div class="payment-details-panel">
-                                            <strong>Thông tin thụ hưởng chính thức VAST STUDIO:</strong><br>
-                                            • Ngân hàng: <strong>Vietcombank</strong> (Ngoại thương VN)<br>
-                                            • Số tài khoản: <strong style="font-family:monospace; color:var(--store-gold); font-size:0.95rem;">9988 7766 5500</strong><br>
-                                            • Chủ tài khoản: <strong>CONG TY TNHH VAST STUDIO VIETNAM</strong><br>
-                                            <em>(Mã QR chuyển tiền tự động kèm nội dung chính xác sẽ hiển thị ngay sau khi bấm Xác Nhận Đặt Hàng)</em>
+                                            <div class="checkout-sepay-preview">
+                                                <div class="checkout-sepay-qr-thumb">
+                                                    <img id="checkout-sepay-preview-qr"
+                                                         src="${this.buildSepayQrUrls(0).qrUrl}"
+                                                         onerror="if(this.dataset.fallbackSrc && this.src !== this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;}"
+                                                         alt="SePay VietQR Preview">
+                                                </div>
+                                                <div style="flex:1; min-width:200px;">
+                                                    <strong>Thông tin thụ hưởng SePay VAST STUDIO:</strong><br>
+                                                    • Ngân hàng: <strong>${checkoutBankName}</strong><br>
+                                                    • Số tài khoản: <strong style="font-family:monospace; color:var(--store-gold); font-size:0.95rem;">${checkoutBankAcc}</strong><br>
+                                                    • Chủ tài khoản: <strong>${checkoutBankOwner}</strong><br>
+                                                    • Số tiền dự kiến: <strong id="checkout-sepay-preview-amount" style="color:var(--store-gold);">0 ₫</strong><br>
+                                                    <em>(Sau khi bấm Xác Nhận Đặt Hàng, bạn sẽ nhận mã đơn <code>VASTxxxx</code> kèm mục tải ảnh bill chuyển khoản để Admin duyệt xác nhận.)</em>
+                                                </div>
+                                            </div>
                                         </div>
                                     </div>
                                 </label>
@@ -1533,12 +2011,7 @@
 
                                 <div class="coupon-suggestions">
                                     <span style="color:var(--text-muted);">Gợi ý mã:</span>
-                                    <button type="button" class="coupon-pill-btn" onclick="Storefront.applySuggestedCoupon('VASTWELCOME')">
-                                        VASTWELCOME (-100K)
-                                    </button>
-                                    <button type="button" class="coupon-pill-btn" onclick="Storefront.applySuggestedCoupon('VAST50')">
-                                        VAST50 (-50K)
-                                    </button>
+                                    ${couponSuggestionsHtml || '<span style="color:var(--text-muted);font-size:0.78rem;">Nhập mã ưu đãi nếu có</span>'}
                                 </div>
                             </div>
 
@@ -1567,7 +2040,7 @@
 
                             <!-- Submit Button -->
                             <button type="submit" class="btn-submit-order" id="btn-submit-checkout">
-                                <span>Xác Nhận Đặt Hàng</span>
+                                <span id="btn-submit-checkout-label">${(this.state.checkoutPayment || 'QR') === 'COD' ? 'Xác Nhận Đặt Hàng (COD)' : 'Tiếp Tục Đến Bước Thanh Toán'}</span>
                                 <span data-icon="arrowRight"></span>
                             </button>
 
@@ -1620,7 +2093,9 @@
             if (!window.StoreModel) return;
             const cart = window.StoreModel.getCart();
             const subtotal = window.StoreModel.getCartSubtotal();
-            const freeShipThreshold = 500000;
+            const settings = window.StoreModel.getSettings() || {};
+            const freeShipThreshold = Number(settings.freeShippingThreshold ?? 500000);
+            const stdShipFee = Number(settings.defaultShippingFee ?? 30000);
 
             // 1. Calculate shipping fee
             let shippingFee = 0;
@@ -1628,7 +2103,7 @@
                 shippingFee = 50000;
             } else {
                 // standard
-                shippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : 30000;
+                shippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : stdShipFee;
             }
 
             // 2. Calculate coupon discount
@@ -1657,11 +2132,11 @@
                             <div class="method-choice-title">
                                 <span>Giao hàng Tiêu Chuẩn (2 - 3 ngày)</span>
                                 <div>
-                                    ${isFree ? `<span class="method-badge-free">FREESHIP</span>` : `<span style="font-weight:700;">30.000 ₫</span>`}
+                                    ${isFree ? `<span class="method-badge-free">FREESHIP</span>` : `<span style="font-weight:700;">${this.formatMoney(stdShipFee)}</span>`}
                                 </div>
                             </div>
                             <p class="method-choice-desc">
-                                ${isFree ? 'Đơn hàng từ 500.000₫ đủ điều kiện Miễn phí vận chuyển toàn quốc.' : 'Miễn phí cho đơn từ 500.000₫ (mua thêm để được freeship).'}
+                                ${isFree ? `Đơn hàng từ ${this.formatMoney(freeShipThreshold)} đủ điều kiện Miễn phí vận chuyển toàn quốc.` : `Miễn phí cho đơn từ ${this.formatMoney(freeShipThreshold)} (mua thêm để được freeship).`}
                             </p>
                         </div>
                     </label>
@@ -1745,6 +2220,17 @@
                 if (discountEl) discountEl.textContent = `-${this.formatMoney(discount)}`;
             }
             if (totalEl) totalEl.textContent = this.formatMoney(grandTotal);
+
+            const previewQrEl = document.getElementById('checkout-sepay-preview-qr');
+            const previewAmtEl = document.getElementById('checkout-sepay-preview-amount');
+            if (previewQrEl) {
+                const qrUrls = this.buildSepayQrUrls(grandTotal);
+                previewQrEl.dataset.fallbackSrc = qrUrls.fallbackQrUrl;
+                previewQrEl.src = qrUrls.qrUrl;
+            }
+            if (previewAmtEl) {
+                previewAmtEl.textContent = this.formatMoney(grandTotal);
+            }
         },
 
         changeCheckoutShipping(method) {
@@ -1764,6 +2250,12 @@
                     if (card) card.classList.remove('active');
                 }
             });
+            const labelEl = document.getElementById('btn-submit-checkout-label');
+            if (labelEl) {
+                labelEl.textContent = method === 'COD'
+                    ? 'Xác Nhận Đặt Hàng (COD)'
+                    : 'Tiếp Tục Đến Bước Thanh Toán';
+            }
         },
 
         updateCheckoutQty(idx, newQty) {
@@ -1802,20 +2294,32 @@
             this.applyCouponByCode(code);
         },
 
-        applyCouponByCode(code) {
+        async applyCouponByCode(code) {
             if (!code) {
                 this.showToast('Vui lòng nhập mã giảm giá', 'error');
                 return;
             }
             const subtotal = window.StoreModel.getCartSubtotal();
-            const res = window.StoreModel.validateCoupon(code, subtotal);
-            if (!res.valid) {
-                this.showToast(res.message, 'error');
-                return;
+            try {
+                const response = await fetch(`api.php?action=coupon_validate&code=${encodeURIComponent(code)}&subtotal=${encodeURIComponent(subtotal)}`);
+                const res = await response.json();
+                if (!res.valid) {
+                    this.showToast(res.message || 'Mã giảm giá không hợp lệ', 'error');
+                    return;
+                }
+                this.state.appliedCoupon = res.coupon;
+                this.showToast(`Áp dụng mã ${res.coupon.code} thành công (-${this.formatMoney(res.discount)})!`, 'success');
+                this.updateCheckoutSummary();
+            } catch (err) {
+                const res = window.StoreModel.validateCoupon(code, subtotal);
+                if (!res.valid) {
+                    this.showToast(res.message, 'error');
+                    return;
+                }
+                this.state.appliedCoupon = res.coupon;
+                this.showToast(`Áp dụng mã ${res.coupon.code} thành công (-${this.formatMoney(res.discount)})!`, 'success');
+                this.updateCheckoutSummary();
             }
-            this.state.appliedCoupon = res.coupon;
-            this.showToast(`Áp dụng mã ${res.coupon.code} thành công (-${this.formatMoney(res.discount)})!`, 'success');
-            this.updateCheckoutSummary();
         },
 
         removeCheckoutCoupon() {
@@ -1887,6 +2391,7 @@
 
         async submitCheckoutPage(e) {
             if (e) e.preventDefault();
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel) return;
 
             const name = document.getElementById('checkout-fullname')?.value.trim();
@@ -1903,10 +2408,12 @@
                 return;
             }
 
-            // Simple VN Phone validation (starts with 0, 10 digits)
-            const cleanPhone = phone.replace(/[\s.-]/g, '');
-            if (!/^(0[3|5|7|8|9])[0-9]{8}$/.test(cleanPhone)) {
-                this.showToast('Số điện thoại không hợp lệ (cần 10 chữ số, ví dụ 0912345678)!', 'error');
+            let cleanPhone = phone.replace(/[^0-9]/g, '');
+            if (cleanPhone.startsWith('84') && cleanPhone.length >= 11) {
+                cleanPhone = '0' + cleanPhone.slice(2);
+            }
+            if (!/^0[0-9]{9,10}$/.test(cleanPhone)) {
+                this.showToast('Số điện thoại không hợp lệ (cần 10–11 chữ số bắt đầu bằng 0)!', 'error');
                 document.getElementById('checkout-phone')?.focus();
                 return;
             }
@@ -1918,18 +2425,17 @@
                 return;
             }
 
-            const subtotal = window.StoreModel.getCartSubtotal();
-            const freeShipThreshold = 500000;
-            const shippingFee = this.state.checkoutShipping === 'express' ? 50000 : ((subtotal >= freeShipThreshold || subtotal === 0) ? 0 : 30000);
+            const fullAddress = `${addressDetail}, ${ward}, ${city}`;
+            const shippingMethodName = this.state.checkoutShipping === 'express'
+                ? 'Giao Hỏa Tốc Express (2-4 giờ)'
+                : 'Giao Tiêu Chuẩn (2-3 ngày)';
+            const paymentCode = (this.state.checkoutPayment || 'COD').toLowerCase();
 
-            let discount = 0;
-            let couponCode = null;
-            if (this.state.appliedCoupon) {
-                const val = window.StoreModel.validateCoupon(this.state.appliedCoupon.code, subtotal);
-                if (val.valid) {
-                    discount = val.discount;
-                    couponCode = this.state.appliedCoupon.code;
-                }
+            const submitBtn = document.getElementById('btn-submit-checkout');
+            const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Đang tạo đơn hàng...';
             }
 
             const total = Math.max(0, subtotal - discount + shippingFee);
@@ -1940,7 +2446,11 @@
             else if (this.state.checkoutPayment === 'MOMO') paymentMethodName = 'Ví điện tử MoMo';
             else if (this.state.checkoutPayment === 'CARD') paymentMethodName = 'Thẻ tín dụng Quốc tế (Visa/Mastercard)';
 
-            const shippingMethodName = this.state.checkoutShipping === 'express' ? 'Giao Hỏa Tốc Express (2-4 giờ)' : 'Giao Tiêu Chuẩn (2-3 ngày)';
+                if (saveInfo) {
+                    localStorage.setItem('vast_customer_info', JSON.stringify({
+                        name, phone: cleanPhone, email, city, ward, addressDetail, note
+                    }));
+                }
 
             const submitButton = document.getElementById('btn-submit-checkout');
             if (submitButton) {
@@ -2008,183 +2518,225 @@
                 return;
             }
 
-            // Save customer info if requested
-            if (saveInfo) {
-                localStorage.setItem('vast_customer_info', JSON.stringify({
-                    name, phone: cleanPhone, email, city, district, ward, addressDetail, note
-                }));
+                this.renderCheckoutOrderView(payload.order, fullAddress);
+                if (this.shouldShowPaymentStep(payload.order)) {
+                    this.showToast(`Đã tạo đơn #${payload.order.id} — Vui lòng hoàn tất thanh toán ở Bước 3!`, 'info');
+                } else {
+                    this.showToast(`Đặt hàng thành công! Mã đơn: ${payload.order.id}`, 'success');
+                }
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            } catch (err) {
+                this.showToast(err.message || 'Đặt hàng thất bại, vui lòng thử lại.', 'error');
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = origBtnHtml;
+                }
             }
-
-            this.state.appliedCoupon = null;
-
-            // Render Success Screen
-            this.renderCheckoutSuccess(newOrder, fullAddress);
-            this.showToast(`Đặt hàng thành công! Mã đơn: ${newOrder.id}`, 'success');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
         },
 
         renderCheckoutSuccess(order, fullAddress) {
+            this.renderCheckoutOrderView(order, fullAddress);
+        },
+
+        renderOrderOverviewAndItemsHtml(order, fullAddress, statusCellHtml) {
+            return `
+                <table class="order-overview-table">
+                    <tbody>
+                        <tr>
+                            <td>Người nhận hàng:</td>
+                            <td><strong>${this.escapeHtml(order.customerName || '')}</strong> (${this.escapeHtml(order.customerPhone || '')})</td>
+                        </tr>
+                        ${order.customerEmail ? `
+                        <tr>
+                            <td>Email nhận thông báo:</td>
+                            <td>${this.escapeHtml(order.customerEmail)}</td>
+                        </tr>
+                        ` : ''}
+                        <tr>
+                            <td>Địa chỉ giao hàng:</td>
+                            <td>${this.escapeHtml(order.shippingAddress || fullAddress || '')}</td>
+                        </tr>
+                        <tr>
+                            <td>Phương thức giao:</td>
+                            <td>${this.escapeHtml(order.shippingMethod || 'Giao hàng tiêu chuẩn (2-3 ngày)')}</td>
+                        </tr>
+                        <tr>
+                            <td>Hình thức thanh toán:</td>
+                            <td id="success-payment-status-cell">${statusCellHtml}</td>
+                        </tr>
+                        ${order.note ? `
+                        <tr>
+                            <td>Ghi chú đơn hàng:</td>
+                            <td><em>${this.escapeHtml(order.note)}</em></td>
+                        </tr>
+                        ` : ''}
+                        <tr>
+                            <td>Tổng giá trị thanh toán:</td>
+                            <td>
+                                <strong style="font-family:var(--store-font-heading); font-size:1.2rem; color:var(--store-gold);">
+                                    ${this.formatMoney(order.total)}
+                                </strong>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <div class="order-items-mini-list">
+                    <h4 style="margin:0 0 10px; font-size:0.9rem; font-weight:500;">Sản phẩm trong đơn (${(order.items || []).length})</h4>
+                    ${(order.items || []).map(item => `
+                        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px dashed var(--border-subtle); font-size:0.85rem;">
+                            <div>
+                                <strong>${this.escapeHtml(item.name || '')}</strong>
+                                <span style="color:var(--text-muted); font-size:0.78rem;">(Size ${this.escapeHtml(item.size || '—')} • ${this.escapeHtml(item.color || '—')} • x${item.quantity})</span>
+                            </div>
+                            <strong>${this.formatMoney(item.price * item.quantity)}</strong>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        },
+
+        renderCheckoutOrderView(order, fullAddress = '') {
             const container = document.getElementById('checkout-main-content');
             if (!container) return;
 
-            // Update Steps indicator
-            const stepCheckout = document.getElementById('step-indicator-checkout');
-            const stepDividerSuccess = document.getElementById('step-divider-success');
-            const stepSuccess = document.getElementById('step-indicator-success');
-
-            if (stepCheckout) {
-                stepCheckout.classList.remove('active');
-                stepCheckout.classList.add('done');
-                const numEl = stepCheckout.querySelector('.checkout-step-num');
-                if (numEl) numEl.innerHTML = window.ICONS?.check || '✓';
-            }
-            if (stepDividerSuccess) stepDividerSuccess.classList.add('active');
-            if (stepSuccess) {
-                stepSuccess.classList.add('active');
+            if (window.history && window.history.replaceState) {
+                try {
+                    const nextUrl = `checkout.php?order=${encodeURIComponent(order.id)}`;
+                    window.history.replaceState(null, '', nextUrl);
+                } catch (err) {}
             }
 
-            const isQR = (order.paymentMethod || '').includes('QR');
-            // Dynamic VietQR generator URL
-            const vietqrUrl = `https://img.vietqr.io/image/vietcombank-998877665500-compact2.png?amount=${order.total}&addInfo=${encodeURIComponent(order.id + ' ' + order.customerPhone)}&accountName=CONG%20TY%20TNHH%20VAST%20STUDIO%20VIETNAM`;
+            const requiresPayStep = this.shouldShowPaymentStep(order);
+            const isOnlinePay = this.isOnlinePaymentOrder(order) || order.paymentStage === 'paid';
+            const sepayData = this.buildFallbackSepayData(order);
+            const isPaid = order.paymentStatus === 'paid';
+            const isCancelled = order.orderStatus === 'cancelled';
+
+            if (requiresPayStep) {
+                this.updateCheckoutProgressBar('payment');
+                const copy = this.getPaymentStepCopy(order);
+                const statusCellHtml = `<strong>${this.escapeHtml(order.paymentMethod || '')}</strong> (<strong style="color:var(--store-gold)">${this.escapeHtml(copy.pillText)}</strong>)`;
+
+                container.innerHTML = `
+                    <div class="order-success-screen" id="payment-step-screen">
+                        <div class="payment-pending-badge ${copy.badgeClass}">${copy.icon}</div>
+                        <span class="section-label" style="margin-bottom:4px;">${this.escapeHtml(copy.kicker)}</span>
+                        <h1 style="font-family:var(--store-font-heading); font-size:1.75rem; font-weight:500; letter-spacing:-0.02em; margin:4px 0 10px;">
+                            ${this.escapeHtml(copy.title)}
+                        </h1>
+                        <div>
+                            <span class="payment-stage-pill ${copy.pillClass}">${this.escapeHtml(copy.pillText)}</span>
+                        </div>
+                        <p style="color:var(--text-secondary); margin:0 auto 14px; font-size:0.93rem; max-width:560px;">
+                            ${this.escapeHtml(copy.desc)}
+                        </p>
+
+                        <div>
+                            <div class="success-order-id-box">
+                                <span>Mã đơn hàng:</span>
+                                <strong style="color:var(--store-gold);">${this.escapeHtml(order.id)}</strong>
+                                <button type="button" class="btn-copy-order-id" onclick="Storefront.copyToClipboard('${this.escapeHtml(order.id)}', 'Đã sao chép mã đơn hàng')" title="Sao chép mã đơn" aria-label="Sao chép mã đơn">
+                                    ${window.ICONS?.copy || 'Sao chép'}
+                                </button>
+                            </div>
+                        </div>
+
+                        ${this.renderSepayCardHtml(order, sepayData)}
+                        ${this.renderOrderOverviewAndItemsHtml(order, fullAddress, statusCellHtml)}
+
+                        <div class="success-action-btns">
+                            <button type="button" class="btn-hero-primary" onclick="Storefront.checkSepayPaymentStatus('${this.escapeHtml(order.id)}', true)" style="padding:14px 24px;">
+                                Kiểm Tra Trạng Thái Duyệt
+                            </button>
+                            <a href="auth.php?order=${encodeURIComponent(order.id)}" class="btn-hero-outline" style="text-decoration:none; padding:14px 22px;">
+                                Xem Đơn Trong Tài Khoản
+                            </a>
+                            <a href="order-tracking.php?order=${encodeURIComponent(order.id)}" class="btn-hero-outline" style="text-decoration:none; padding:14px 22px;">
+                                <span data-icon="truck"></span> Tra Cứu Đơn
+                            </a>
+                            <a href="products.php" class="btn-hero-outline" style="text-decoration:none; padding:14px 22px;">
+                                Tiếp Tục Mua Sắm
+                            </a>
+                        </div>
+                    </div>
+                `;
+                if (window.ICONS) {
+                    container.querySelectorAll('[data-icon]').forEach(el => {
+                        const iconName = el.getAttribute('data-icon');
+                        if (window.ICONS[iconName]) el.innerHTML = window.ICONS[iconName];
+                    });
+                }
+                this.startSepayPaymentPolling(order.id);
+                return;
+            }
+
+            this.stopSepayPaymentPolling();
+            this.updateCheckoutProgressBar(isCancelled ? 'payment' : 'success');
+
+            const badgeHtml = isCancelled
+                ? `<div class="payment-pending-badge is-cancelled">${window.ICONS?.x || '×'}</div>`
+                : `<div class="success-icon-badge">${window.ICONS?.check || '✓'}</div>`;
+            const headline = isCancelled
+                ? 'Đơn hàng đã bị hủy'
+                : (isPaid && isOnlinePay ? 'Thanh toán và đặt hàng hoàn tất' : 'Đặt hàng thành công');
+            const subtext = isCancelled
+                ? (order.cancelReason ? `Đơn hàng đã bị hủy. Lý do: ${order.cancelReason}` : 'Đơn hàng đã bị hủy và thanh toán (nếu có) sẽ được hoàn lại theo quy định.')
+                : (isPaid && isOnlinePay
+                    ? `Admin đã duyệt xác nhận thanh toán${order.transactionCode ? ' (Mã GD: ' + order.transactionCode + ')' : ''}. Đơn hàng đã được xác nhận và chuẩn bị đóng gói.`
+                    : 'Đơn hàng của bạn đã được tiếp nhận vào hệ thống VAST STUDIO (Thanh toán khi nhận hàng COD). Đội ngũ CSKH sẽ xác nhận và giao hàng.');
+
+            const payCellHtml = isCancelled
+                ? `<strong>${this.escapeHtml(order.paymentMethod || '')}</strong> (<strong style="color:#ef4444">${this.escapeHtml(order.paymentStageLabel || 'Đã hủy')}</strong>)`
+                : (isPaid
+                    ? `<strong>${this.escapeHtml(order.paymentMethod || '')}</strong> (<strong style="color:#10b981">Đã thanh toán</strong>${order.transactionCode ? ' · ' + this.escapeHtml(order.transactionCode) : ''})`
+                    : `<strong>${this.escapeHtml(order.paymentMethod || '')}</strong> (Thanh toán khi nhận hàng COD)`);
+
+            const savedProofsHtml = (!isCancelled && Array.isArray(order.paymentProofs) && order.paymentProofs.length > 0)
+                ? `<div class="vietqr-card" style="display:block;text-align:left;margin:0 auto 20px;">
+                        <div class="sepay-status-banner is-paid">
+                            <span style="display:inline-flex;align-items:center;gap:6px;">${window.ICONS?.checkCircle || ''} Admin đã duyệt xác nhận thanh toán${order.transactionCode ? ' · Mã GD: ' + this.escapeHtml(order.transactionCode) : ''}</span>
+                        </div>
+                        ${this.renderSepayProofSectionHtml(order, true)}
+                   </div>`
+                : '';
 
             container.innerHTML = `
-                <div class="order-success-screen">
-                    <div class="success-icon-badge">✓</div>
-                    <span class="section-label" style="margin-bottom:4px;">Cảm ơn bạn đã mua hàng</span>
-                    <h1 style="font-family:var(--store-font-heading); font-size:2rem; font-weight:800; margin:4px 0 12px; text-transform:uppercase;">
-                        ĐẶT HÀNG THÀNH CÔNG!
+                <div class="order-success-screen" id="success-step-screen">
+                    ${badgeHtml}
+                    <span class="section-label" style="margin-bottom:4px;">${isCancelled ? 'Trạng thái đơn hàng' : 'Bước 4 · Hoàn tất đặt hàng'}</span>
+                    <h1 style="font-family:var(--store-font-heading); font-size:1.85rem; font-weight:500; letter-spacing:-0.02em; margin:4px 0 12px;">
+                        ${this.escapeHtml(headline)}
                     </h1>
                     <p style="color:var(--text-secondary); margin:0 auto 16px; font-size:0.95rem; max-width:540px;">
-                        Đơn hàng của bạn đã được tiếp nhận vào hệ thống quản lý VAST STUDIO. Đội ngũ CSKH sẽ liên hệ xác nhận và tiến hành đóng gói ngay.
+                        ${this.escapeHtml(subtext)}
                     </p>
 
                     <div>
                         <div class="success-order-id-box">
                             <span>Mã đơn hàng:</span>
-                            <strong style="color:var(--store-gold);">${order.id}</strong>
-                            <button type="button" class="btn-copy-order-id" onclick="Storefront.copyToClipboard('${order.id}', 'Đã sao chép mã đơn hàng!')" title="Sao chép mã đơn">
-                                📋
+                            <strong style="color:var(--store-gold);">${this.escapeHtml(order.id)}</strong>
+                            <button type="button" class="btn-copy-order-id" onclick="Storefront.copyToClipboard('${this.escapeHtml(order.id)}', 'Đã sao chép mã đơn hàng')" title="Sao chép mã đơn" aria-label="Sao chép mã đơn">
+                                ${window.ICONS?.copy || 'Sao chép'}
                             </button>
                         </div>
                     </div>
 
-                    ${isQR ? `
-                        <!-- VIETQR AUTOMATIC PAYMENT CARD -->
-                        <div class="vietqr-card">
-                            <div class="vietqr-image-wrap">
-                                <img src="${vietqrUrl}" alt="VietQR VAST STUDIO">
-                                <div style="font-size:0.75rem; color:var(--text-muted); margin-top:8px;">
-                                    Quét bằng app ngân hàng bất kỳ
-                                </div>
-                            </div>
-                            <div>
-                                <h3 style="font-family:var(--store-font-heading); margin:0 0 8px; font-size:1.15rem; color:var(--text-primary);">
-                                    Hướng Dẫn Thanh Toán VietQR Tự Động
-                                </h3>
-                                <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 14px;">
-                                    Mở ứng dụng ngân hàng hoặc ví điện tử bất kỳ, chọn <strong>Quét mã QR</strong> để chuyển tiền với thông tin chính xác tuyệt đối.
-                                </p>
-                                <div class="bank-info-grid">
-                                    <div class="bank-info-row">
-                                        <span style="color:var(--text-muted);">Ngân hàng:</span>
-                                        <strong>Vietcombank (Ngoại thương VN)</strong>
-                                    </div>
-                                    <div class="bank-info-row">
-                                        <span style="color:var(--text-muted);">Số tài khoản:</span>
-                                        <div style="display:flex; align-items:center; gap:6px;">
-                                            <strong style="font-family:monospace; color:var(--store-gold); font-size:1.05rem;">9988 7766 5500</strong>
-                                            <button type="button" class="coupon-pill-btn" style="padding:2px 6px;" onclick="Storefront.copyToClipboard('998877665500', 'Đã chép số tài khoản!')">Chép STK</button>
-                                        </div>
-                                    </div>
-                                    <div class="bank-info-row">
-                                        <span style="color:var(--text-muted);">Chủ tài khoản:</span>
-                                        <strong>CONG TY TNHH VAST STUDIO VIETNAM</strong>
-                                    </div>
-                                    <div class="bank-info-row">
-                                        <span style="color:var(--text-muted);">Số tiền chuyển:</span>
-                                        <strong style="font-family:var(--store-font-heading); color:var(--store-gold); font-size:1.1rem;">${this.formatMoney(order.total)}</strong>
-                                    </div>
-                                    <div class="bank-info-row">
-                                        <span style="color:var(--text-muted);">Nội dung chuyển:</span>
-                                        <div style="display:flex; align-items:center; gap:6px;">
-                                            <strong style="font-family:monospace; color:var(--text-primary); font-size:0.95rem;">${order.id} ${order.customerPhone}</strong>
-                                            <button type="button" class="coupon-pill-btn" style="padding:2px 6px;" onclick="Storefront.copyToClipboard('${order.id} ${order.customerPhone}', 'Đã chép nội dung chuyển tiền!')">Chép ND</button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    ` : ''}
+                    ${savedProofsHtml}
+                    ${this.renderOrderOverviewAndItemsHtml(order, fullAddress, payCellHtml)}
 
-                    <!-- ORDER OVERVIEW DETAILS -->
-                    <table class="order-overview-table">
-                        <tbody>
-                            <tr>
-                                <td>Người nhận hàng:</td>
-                                <td><strong>${order.customerName}</strong> (${order.customerPhone})</td>
-                            </tr>
-                            ${order.customerEmail ? `
-                            <tr>
-                                <td>Email nhận thông báo:</td>
-                                <td>${order.customerEmail}</td>
-                            </tr>
-                            ` : ''}
-                            <tr>
-                                <td>Địa chỉ giao hàng:</td>
-                                <td>${order.shippingAddress || fullAddress}</td>
-                            </tr>
-                            <tr>
-                                <td>Phương thức giao:</td>
-                                <td>${order.shippingMethod || 'Giao hàng tiêu chuẩn (2-3 ngày)'}</td>
-                            </tr>
-                            <tr>
-                                <td>Hình thức thanh toán:</td>
-                                <td><strong>${order.paymentMethod}</strong> (${order.paymentStatus || 'Chờ xác nhận'})</td>
-                            </tr>
-                            ${order.note ? `
-                            <tr>
-                                <td>Ghi chú đơn hàng:</td>
-                                <td><em>${order.note}</em></td>
-                            </tr>
-                            ` : ''}
-                            <tr>
-                                <td>Tổng giá trị thanh toán:</td>
-                                <td>
-                                    <strong style="font-family:var(--store-font-heading); font-size:1.2rem; color:var(--store-gold);">
-                                        ${this.formatMoney(order.total)}
-                                    </strong>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-
-                    <!-- MINI ITEMS RECEIPT -->
-                    <div class="order-items-mini-list">
-                        <h4 style="margin:0 0 10px; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.02em;">Danh Sách Sản Phẩm Đặt Mua (${(order.items || []).length})</h4>
-                        ${(order.items || []).map(item => `
-                            <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px dashed var(--border-subtle); font-size:0.85rem;">
-                                <div>
-                                    <strong>${item.name}</strong> 
-                                    <span style="color:var(--text-muted); font-size:0.78rem;">(Size ${item.size} • ${item.color} • x${item.quantity})</span>
-                                </div>
-                                <strong>${this.formatMoney(item.price * item.quantity)}</strong>
-                            </div>
-                        `).join('')}
-                    </div>
-
-                    <!-- ACTION BUTTONS -->
                     <div class="success-action-btns">
-                        <a href="order-tracking.php?order=${order.id}" class="btn-hero-primary" style="text-decoration:none; padding:14px 24px;">
-                            <span data-icon="truck"></span> Tra Cứu Tiến Độ Đơn
+                        <a href="order-tracking.php?order=${encodeURIComponent(order.id)}" class="btn-hero-primary" style="text-decoration:none; padding:14px 24px;">
+                            <span data-icon="truck"></span> Tra cứu tiến độ đơn
+                        </a>
+                        <a href="auth.php?order=${encodeURIComponent(order.id)}" class="btn-hero-outline" style="text-decoration:none; padding:14px 22px;">
+                            Quản lý trong tài khoản
                         </a>
                         <button type="button" class="btn-hero-outline" onclick="window.print()" style="padding:14px 20px;">
-                            <span data-icon="printer"></span> In Hóa Đơn
+                            <span data-icon="printer"></span> In hóa đơn
                         </button>
                         <a href="products.php" class="btn-hero-outline" style="text-decoration:none; padding:14px 24px;">
-                            Tiếp Tục Mua Sắm
-                        </a>
-                        <a href="admin.php" class="btn-hero-outline" target="_blank" style="text-decoration:none; padding:14px 18px; font-size:0.85rem;" title="Xem đơn trên trang Admin">
-                            <span data-icon="dashboard"></span> Quản Trị
+                            Tiếp tục mua sắm
                         </a>
                     </div>
                 </div>
@@ -2195,6 +2747,239 @@
                     const iconName = el.getAttribute('data-icon');
                     if (window.ICONS[iconName]) el.innerHTML = window.ICONS[iconName];
                 });
+            }
+        },
+
+        async triggerLocalSepayTestPay(orderId, btn) {
+            const origText = btn ? btn.textContent : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Đang xác nhận...';
+            }
+            try {
+                const res = await fetch('api.php?action=sepay_test_pay', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ order: orderId })
+                });
+                const payload = await res.json();
+                if (!res.ok || !payload.ok) {
+                    throw new Error(payload.message || 'Không thể giả lập thanh toán SePay.');
+                }
+                await this.checkSepayPaymentStatus(orderId, false);
+            } catch (err) {
+                this.showToast(err.message || 'Lỗi giả lập thanh toán.', 'error');
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = origText;
+                }
+            }
+        },
+
+        stopSepayPaymentPolling() {
+            if (this.state.sepayPollTimer) {
+                clearInterval(this.state.sepayPollTimer);
+                this.state.sepayPollTimer = null;
+            }
+        },
+
+        startSepayPaymentPolling(orderId) {
+            this.stopSepayPaymentPolling();
+            let ticks = 0;
+            this.state.sepayPollTimer = setInterval(() => {
+                ticks += 1;
+                if (ticks > 300 || !document.getElementById('sepay-live-status')) {
+                    this.stopSepayPaymentPolling();
+                    return;
+                }
+                this.checkSepayPaymentStatus(orderId, false);
+            }, 3000);
+        },
+
+        async checkSepayPaymentStatus(orderId, isManual = false) {
+            try {
+                const res = await fetch(`api.php?action=payment_status&order=${encodeURIComponent(orderId)}`);
+                const data = await res.json();
+                if (!data || !data.ok) return;
+
+                const statusEl = document.getElementById('sepay-live-status');
+                const cellEl = document.getElementById('success-payment-status-cell');
+                const payStepScreen = document.getElementById('payment-step-screen');
+                const trackStageBadge = document.getElementById('tracking-payment-stage-badge');
+
+                if (trackStageBadge && data.paymentStageLabel) {
+                    trackStageBadge.textContent = data.paymentStageLabel;
+                    trackStageBadge.className = 'badge ' + (
+                        data.paymentStatus === 'paid'
+                            ? 'badge-success'
+                            : (data.paymentStage === 'proof_rejected' ? 'badge-danger' : (data.paymentStage === 'sepay_detected' ? 'badge-info' : 'badge-warning'))
+                    );
+                }
+
+                if (data.paymentStatus === 'paid') {
+                    this.stopSepayPaymentPolling();
+                    this.showToast(`Admin đã duyệt xác nhận thanh toán đơn #${orderId}`, 'success');
+                    if (payStepScreen && document.getElementById('checkout-main-content')) {
+                        const trackRes = await fetch(`api.php?action=order_track&q=${encodeURIComponent(orderId)}`);
+                        const trackPayload = await trackRes.json();
+                        if (trackPayload && trackPayload.ok && trackPayload.order) {
+                            this.renderCheckoutOrderView(trackPayload.order);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                            return;
+                        }
+                    }
+                    if (statusEl) {
+                        statusEl.className = 'sepay-status-banner is-paid';
+                        statusEl.innerHTML = `<span class="inline-icon-text">${window.ICONS?.checkCircle || ''} Admin đã duyệt xác nhận thanh toán${data.transactionCode ? ' · Mã GD: ' + this.escapeHtml(data.transactionCode) : ''} (${this.escapeHtml(data.statusLabel || 'Đã xác nhận')})</span>`;
+                    }
+                    if (cellEl) {
+                        cellEl.innerHTML = `<strong>${this.escapeHtml(data.paymentMethod)}</strong> (<strong style="color:#10b981">Đã thanh toán</strong>${data.transactionCode ? ' · ' + this.escapeHtml(data.transactionCode) : ''})`;
+                    }
+                    const billUploadForm = document.querySelector('#sepay-bill-upload-box .sepay-bill-form');
+                    if (billUploadForm) billUploadForm.remove();
+                } else if (data.orderStatus === 'cancelled') {
+                    this.stopSepayPaymentPolling();
+                    if (payStepScreen && document.getElementById('checkout-main-content')) {
+                        const trackRes = await fetch(`api.php?action=order_track&q=${encodeURIComponent(orderId)}`);
+                        const trackPayload = await trackRes.json();
+                        if (trackPayload && trackPayload.ok && trackPayload.order) {
+                            this.renderCheckoutOrderView(trackPayload.order);
+                            return;
+                        }
+                    }
+                    if (statusEl) {
+                        statusEl.className = 'sepay-status-banner';
+                        statusEl.innerHTML = '<span>Đơn hàng này đã bị hủy.</span>';
+                    }
+                } else if (data.sepayDetected) {
+                    if (payStepScreen && data.paymentStage && data.paymentStage !== this._lastCheckoutStage) {
+                        this._lastCheckoutStage = data.paymentStage;
+                        const trackRes = await fetch(`api.php?action=order_track&q=${encodeURIComponent(orderId)}`);
+                        const trackPayload = await trackRes.json();
+                        if (trackPayload && trackPayload.ok && trackPayload.order) {
+                            this.renderCheckoutOrderView(trackPayload.order);
+                        }
+                    } else if (statusEl) {
+                        statusEl.className = 'sepay-status-banner is-waiting';
+                        const tx = data.sepayDetectedTx || {};
+                        const refHtml = tx.referenceCode ? ` · Mã GD: ${this.escapeHtml(tx.referenceCode)}` : '';
+                        statusEl.innerHTML = `<span class="inline-icon-text">${window.ICONS?.clock || ''} SePay đã ghi nhận chuyển khoản (+${this.formatMoney(tx.amount || data.total)}${refHtml}) — Đang chờ Admin duyệt xác nhận</span><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;"><button type="button" class="coupon-pill-btn" onclick="Storefront.checkSepayPaymentStatus('${this.escapeHtml(orderId)}', true)">Kiểm tra SePay</button></div>`;
+                    }
+                    if (isManual) {
+                        this.showToast('SePay đã ghi nhận giao dịch chuyển khoản. Đơn đang chờ Admin kiểm tra & duyệt.', 'info');
+                    }
+                } else if (isManual) {
+                    this.showToast('Chưa ghi nhận chuyển khoản mới từ Admin hoặc SePay. Bạn có thể tải ảnh bill bên dưới để Admin duyệt.', 'info');
+                }
+            } catch (err) {
+                if (isManual) {
+                    this.showToast('Không thể kiểm tra trạng thái thanh toán lúc này.', 'error');
+                }
+            }
+        },
+
+        onBillFileChange(input, orderId) {
+            const label = document.getElementById(`bill-upload-label-${orderId}`);
+            if (!label) return;
+            const file = input.files && input.files[0];
+            if (file) {
+                label.classList.add('has-file');
+                label.innerHTML = `
+                    <span data-icon="checkCircle" aria-hidden="true">${window.ICONS?.checkCircle || ''}</span>
+                    <strong style="font-size:0.85rem;color:var(--text-primary);word-break:break-all;">${this.escapeHtml(file.name)}</strong>
+                    <small>${(file.size / 1024).toFixed(0)} KB · Bấm để đổi ảnh khác</small>
+                `;
+            }
+        },
+
+        async submitPaymentProofUpload(e, orderId) {
+            if (e) e.preventDefault();
+            const form = e?.target;
+            if (!form) return;
+
+            const fileInput = form.querySelector('input[type="file"][name="bill_image"]');
+            if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
+                this.showToast('Vui lòng chọn ảnh bill chuyển khoản (JPG, PNG, WEBP)!', 'error');
+                return;
+            }
+
+            const submitBtn = form.querySelector('button[type="submit"]');
+            const origText = submitBtn ? submitBtn.textContent : '';
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Đang tải bill...';
+            }
+
+            try {
+                const formData = new FormData(form);
+                formData.set('order_code', orderId);
+                const verifyPhone = document.getElementById('tracking-query-input')?.value.trim() || '';
+                if (verifyPhone && /^0[0-9]{9,10}$/.test(verifyPhone.replace(/[^0-9]/g, ''))) {
+                    formData.set('verify_phone', verifyPhone.replace(/[^0-9]/g, ''));
+                }
+
+                const res = await fetch('api.php?action=payment_proof_upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                const payload = await res.json();
+                if (!res.ok || !payload.ok || !payload.order) {
+                    throw new Error(payload.message || 'Không thể tải bill thanh toán.');
+                }
+
+                this._lastCheckoutStage = payload.order.paymentStage || '';
+                if (document.getElementById('payment-step-screen') && document.getElementById('checkout-main-content')) {
+                    this.renderCheckoutOrderView(payload.order);
+                } else {
+                    const cardEl = document.getElementById('sepay-payment-card');
+                    if (cardEl) {
+                        const inlineStyle = cardEl.getAttribute('style') || '';
+                        const sepayData = this.buildFallbackSepayData(payload.order);
+                        cardEl.outerHTML = this.renderSepayCardHtml(payload.order, sepayData, inlineStyle);
+                    }
+                    const trackStageBadge = document.getElementById('tracking-payment-stage-badge');
+                    if (trackStageBadge && payload.order.paymentStageLabel) {
+                        trackStageBadge.textContent = payload.order.paymentStageLabel;
+                        trackStageBadge.className = 'badge badge-warning';
+                    }
+                }
+                this.showToast(payload.message || 'Đã tải bill thành công, đang chờ Admin duyệt!', 'success');
+            } catch (err) {
+                this.showToast(err.message || 'Tải bill thất bại, vui lòng thử lại.', 'error');
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = origText;
+                }
+            }
+        },
+
+        async checkCustomerOrderSepay(orderCode, btn) {
+            const origText = btn ? btn.textContent : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Đang kiểm tra...';
+            }
+            try {
+                const res = await fetch(`api.php?action=payment_status&order=${encodeURIComponent(orderCode)}`);
+                const data = await res.json();
+                if (data && data.ok && data.paymentStatus === 'paid') {
+                    this.showToast(`Đơn #${orderCode} đã được Admin duyệt thanh toán! Đang tải lại...`, 'success');
+                    setTimeout(() => { window.location.href = `auth.php?detail_order=${encodeURIComponent(orderCode)}`; }, 700);
+                    return;
+                }
+                if (data && data.ok && data.sepayDetected) {
+                    this.showToast(`SePay đã nhận được tiền cho đơn #${orderCode} — Đang chờ Admin duyệt xác nhận!`, 'info');
+                    setTimeout(() => { window.location.href = `auth.php?detail_order=${encodeURIComponent(orderCode)}`; }, 900);
+                    return;
+                }
+                this.showToast('Chưa nhận được chuyển khoản trên SePay. Bạn có thể tải ảnh bill lên để Admin đối soát!', 'info');
+            } catch (err) {
+                this.showToast('Lỗi kết nối kiểm tra thanh toán.', 'error');
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = origText;
+                }
             }
         },
 
@@ -2209,6 +2994,21 @@
         // ======================================================================
         // TRANG THÀNH VIÊN & XÁC THỰC (AUTHENTICATION & PROFILE DASHBOARD)
         // ======================================================================
+        initAuthPage() {
+            const container = document.getElementById('auth-main-container');
+            if (!container) return;
+            if (container.dataset.ssr === '1') {
+                return;
+            }
+            if (!window.StoreModel) return;
+
+            const currentUser = window.StoreModel.getCurrentUser();
+            if (currentUser) {
+                this.renderCustomerDashboard(currentUser);
+            } else {
+                this.renderAuthForms('login');
+            }
+        },
         renderAuthForms(activeTab = 'login') {
             const container = document.getElementById('auth-main-container');
             if (!container) return;
@@ -2271,10 +3071,10 @@
                             <div class="auth-form-pane ${activeTab === 'register' ? 'active' : ''}" id="auth-pane-register">
                                 <form onsubmit="Storefront.handleRegisterSubmit(event)">
                                     <div class="membership-incentive-box">
-                                        <span style="font-size:1.4rem;">🎁</span>
+                                        <span style="color:var(--store-gold);display:inline-flex;flex-shrink:0;" aria-hidden="true">${window.ICONS?.coupons || ''}</span>
                                         <div>
-                                            <strong>Ưu đãi thành viên mới:</strong><br>
-                                            Tặng ngay voucher <strong>VASTWELCOME</strong> giảm 100K cho đơn hàng đầu tiên!
+                                            <strong>Ưu đãi thành viên mới</strong><br>
+                                            Nhập mã <strong>VASTWELCOME</strong> giảm 100.000₫ cho đơn đầu tiên từ 1.000.000₫
                                         </div>
                                     </div>
 
@@ -2332,7 +3132,7 @@
                                     </div>
 
                                     <button type="submit" class="btn-auth-submit">
-                                        <span>Tạo Tài Khoản VAST VIP</span>
+                                        <span>Tạo tài khoản thành viên</span>
                                         <span data-icon="arrowRight"></span>
                                     </button>
                                 </form>
@@ -2379,26 +3179,6 @@
             }
         },
 
-        async initAuthPage() {
-            const container = document.getElementById('auth-main-container');
-            if (!container || !window.StoreModel) return;
-
-            window.StoreModel.getCustomers();
-            container.textContent = 'Đang kiểm tra tài khoản...';
-            try {
-                const session = await window.StoreModel.refreshCustomerSession();
-                if (session.user) {
-                    this.renderCustomerDashboard(session.user);
-                } else {
-                    this.renderAuthForms('login');
-                }
-            } catch (error) {
-                console.error('Unable to check customer session:', error);
-                this.showToast('Không thể kết nối dịch vụ tài khoản. Vui lòng tải lại trang.', 'error');
-                this.renderAuthForms('login');
-            }
-        },
-
         async handleLoginSubmit(e) {
             if (e) e.preventDefault();
             if (!window.StoreModel) return;
@@ -2439,6 +3219,9 @@
         async handleRegisterSubmit(e) {
             if (e) e.preventDefault();
             if (!window.StoreModel) return;
+            // Prevent duplicate submission
+            if (this._registerInFlight) return;
+            this._registerInFlight = true;
 
             const name = document.getElementById('reg-name')?.value.trim();
             const phone = document.getElementById('reg-phone')?.value.trim();
@@ -2448,31 +3231,44 @@
 
             if (!name || !phone || !email || !password || !confirmPassword) {
                 this.showToast('Vui lòng điền đầy đủ các thông tin bắt buộc!', 'error');
+                this._registerInFlight = false;
                 return;
             }
 
             const cleanPhone = phone.replace(/[\s.-]/g, '');
             if (!/^(0[3|5|7|8|9])[0-9]{8}$/.test(cleanPhone)) {
                 this.showToast('Số điện thoại không hợp lệ (cần 10 chữ số)!', 'error');
+                this._registerInFlight = false;
                 return;
             }
 
-            if (password.length < 8 || password.length > 72) {
-                this.showToast('Mật khẩu phải chứa từ 8 đến 72 ký tự!', 'error');
+            if (password.length < 6 || password.length > 72) {
+                this.showToast('Mật khẩu phải chứa từ 6 đến 72 ký tự!', 'error');
+                this._registerInFlight = false;
                 return;
             }
 
             if (password !== confirmPassword) {
                 this.showToast('Mật khẩu xác nhận không khớp. Vui lòng kiểm tra lại!', 'error');
+                this._registerInFlight = false;
                 return;
             }
 
             try {
                 const res = await window.StoreModel.registerCustomer({
-                    name, phone: cleanPhone, email, password
+                    name, phone: cleanPhone, email, password, password_confirm: confirmPassword
                 });
                 if (res.success) {
                     this.showToast('Đăng ký thành công. Chào mừng thành viên mới!', 'success');
+                    const params = new URLSearchParams(window.location.search);
+                    const redirect = params.get('redirect');
+                    if (redirect) {
+                        const destination = new URL(redirect, window.location.href);
+                        if (destination.origin === window.location.origin) {
+                            window.location.href = destination.href;
+                            return;
+                        }
+                    }
                     this.renderCustomerDashboard(res.user);
                 } else {
                     this.showToast(res.message || 'Đăng ký thất bại.', 'error');
@@ -2480,6 +3276,8 @@
             } catch (error) {
                 console.error('Customer registration failed:', error);
                 this.showToast('Không thể kết nối dịch vụ tài khoản. Vui lòng thử lại.', 'error');
+            } finally {
+                this._registerInFlight = false;
             }
         },
 
@@ -2570,8 +3368,8 @@
 
                             ${userOrders.length === 0 ? `
                                 <div style="text-align:center; padding:32px 16px; color:var(--text-muted);">
-                                    <div style="font-size:2.5rem; margin-bottom:8px;">📦</div>
-                                    <h4 style="margin:0 0 6px; color:var(--text-primary); font-family:var(--store-font-heading);">Chưa có đơn hàng nào</h4>
+                                    <div style="width:40px;height:40px;margin:0 auto 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-subtle);display:flex;align-items:center;justify-content:center;color:var(--text-secondary);">${window.ICONS?.package || ''}</div>
+                                    <h4 style="margin:0 0 6px; color:var(--text-primary); font-family:var(--store-font-heading); font-weight:500;">Chưa có đơn hàng nào</h4>
                                     <p style="font-size:0.85rem; margin:0 0 16px;">Khám phá bộ sưu tập streetwear mới nhất và đặt hàng ngay.</p>
                                     <a href="products.php" class="btn-hero-primary" style="display:inline-block; padding:10px 22px; font-size:0.85rem; text-decoration:none;">
                                         Mua sắm ngay
@@ -2752,7 +3550,7 @@
             if (wishlistProducts.length === 0) {
                 container.innerHTML = `
                     <div style="text-align:center; padding: 40px 10px; color:var(--text-muted);">
-                        <div style="font-size:3rem; margin-bottom:12px;">🤍</div>
+                        <div style="margin-bottom:12px; color:var(--text-muted);">${window.ICONS?.heart || ''}</div>
                         <h4 style="margin:0 0 6px; color:var(--text-primary); font-family:var(--store-font-heading);">Danh sách yêu thích trống</h4>
                         <p style="font-size:0.85rem; margin:0 0 16px;">Nhấn biểu tượng trái tim để lưu các thiết kế bạn quan tâm.</p>
                         <a href="products.php" class="btn-hero-primary" style="padding:10px 18px; font-size:0.82rem; text-decoration:none;" onclick="Storefront.closeWishlist()">
@@ -2771,12 +3569,14 @@
                             <a href="product-detail.php?id=${item.id}" style="text-decoration:none; color:var(--text-primary); font-size:0.88rem; font-weight:700; line-height:1.3;">
                                 ${item.name}
                             </a>
-                            <span style="font-family:var(--store-font-heading); font-size:0.95rem; font-weight:800;">${this.formatMoney(item.price)}</span>
+                            <span style="font-family:var(--store-font-heading); font-size:0.95rem; font-weight:600; font-variant-numeric:tabular-nums;">${this.formatMoney(item.price)}</span>
                             
                             <div style="display:flex; gap:8px; margin-top:4px;">
-                                <button class="btn-card-addcart" style="padding:6px 12px; font-size:0.75rem;" onclick="Storefront.quickAddToCart('${item.id}'); Storefront.closeWishlist();">
-                                    Thêm giỏ
-                                </button>
+                                ${(Number(item.stock) || 0) <= 0
+                                    ? `<button class="btn-card-addcart" style="padding:6px 12px; font-size:0.75rem;" disabled>Hết hàng</button>`
+                                    : (this.isCustomerLoggedIn()
+                                        ? `<button class="btn-card-addcart" style="padding:6px 12px; font-size:0.75rem;" onclick="Storefront.quickAddToCart('${item.id}'); Storefront.closeWishlist();">Thêm giỏ</button>`
+                                        : `<a class="btn-card-addcart" href="${this.customerLoginUrl()}" style="padding:6px 12px;font-size:0.75rem;text-decoration:none">Đăng nhập để mua</a>`)}
                                 <button class="cart-item-delete" onclick="Storefront.toggleWishlist('${item.id}'); Storefront.renderWishlistDrawer();" title="Xóa khỏi yêu thích">
                                     Xóa
                                 </button>
@@ -2804,15 +3604,51 @@
         },
 
         quickAddToCart(productId) {
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel) return;
             const product = window.StoreModel.getProductById(productId);
             if (!product) return;
 
-            const size = product.sizes ? product.sizes[0] : 'M';
-            const color = product.colors ? product.colors[0] : 'Tiêu chuẩn';
+            const sizes = Array.isArray(product.sizes) && product.sizes.length ? product.sizes : ['M'];
+            const colors = Array.isArray(product.colors) && product.colors.length ? product.colors : ['Tiêu chuẩn'];
 
-            window.StoreModel.addToCart(product, size, color, 1);
-            this.showToast(`Đã thêm "${product.name}" vào giỏ hàng`, 'success');
+            let chosenSize = sizes[0];
+            let chosenColor = colors[0];
+            let availableStock = window.StoreModel.getVariantStock(product, chosenSize, chosenColor);
+
+            if (availableStock <= 0) {
+                let found = false;
+                for (const c of colors) {
+                    for (const s of sizes) {
+                        const st = window.StoreModel.getVariantStock(product, s, c);
+                        if (st > 0) {
+                            chosenSize = s;
+                            chosenColor = c;
+                            availableStock = st;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found) break;
+                }
+            }
+
+            if (availableStock <= 0) {
+                this.showToast(`Sản phẩm "${product.name}" hiện đã hết hàng`, 'error');
+                return;
+            }
+
+            const existing = window.StoreModel.getCart().find(
+                item => item.id === product.id && item.size === chosenSize && item.color === chosenColor
+            );
+            const inCartQty = existing ? Number(existing.quantity || 0) : 0;
+            if (inCartQty + 1 > availableStock) {
+                this.showToast(`Biến thể ${chosenColor} / ${chosenSize} chỉ còn ${availableStock} sản phẩm trong kho`, 'error');
+                return;
+            }
+
+            window.StoreModel.addToCart(product, chosenSize, chosenColor, 1);
+            this.showToast(`Đã thêm "${product.name}" (${chosenColor} / ${chosenSize}) vào giỏ hàng`, 'success');
             this.openCart();
         },
 
@@ -2822,19 +3658,21 @@
             const cart = window.StoreModel.getCart();
             const container = document.getElementById('cart-items-container');
             const subtotal = window.StoreModel.getCartSubtotal();
-            const freeShipThreshold = 500000;
+            const cartSettings = window.StoreModel.getSettings() || {};
+            const freeShipThreshold = Number(cartSettings.freeShippingThreshold ?? 500000);
+            const stdShipFee = Number(cartSettings.defaultShippingFee ?? 30000);
 
             const meterText = document.getElementById('shipping-meter-text');
             const meterFill = document.getElementById('shipping-meter-fill');
             if (meterText && meterFill) {
                 if (subtotal >= freeShipThreshold) {
-                    meterText.innerHTML = `🎉 <strong>Chúc mừng!</strong> Bạn được <strong>MIỄN PHÍ VẬN CHUYỂN</strong>`;
+                    meterText.innerHTML = `Đơn hàng đã đủ điều kiện <strong>miễn phí vận chuyển</strong>`;
                     meterFill.style.width = '100%';
                     meterFill.style.backgroundColor = 'var(--store-emerald)';
                 } else {
                     const diff = freeShipThreshold - subtotal;
                     const percent = Math.min(100, Math.round((subtotal / freeShipThreshold) * 100));
-                    meterText.innerHTML = `Mua thêm <strong>${this.formatMoney(diff)}</strong> để được <strong>FREESHIP</strong>`;
+                    meterText.innerHTML = `Mua thêm <strong>${this.formatMoney(diff)}</strong> để được <strong>miễn phí giao hàng</strong>`;
                     meterFill.style.width = `${percent}%`;
                 }
             }
@@ -2843,9 +3681,9 @@
                 if (cart.length === 0) {
                     container.innerHTML = `
                         <div style="text-align:center; padding: 40px 10px; color:var(--text-muted);">
-                            <div style="font-size:3rem; margin-bottom:12px;">🛍️</div>
-                            <h4 style="margin:0 0 6px; color:var(--text-primary); font-family:var(--store-font-heading);">Giỏ hàng trống</h4>
-                            <p style="font-size:0.85rem; margin:0 0 16px;">Hãy khám phá các thiết kế mới nhất của VAST STUDIO.</p>
+                            <div style="width:44px;height:44px;margin:0 auto 12px;border-radius:10px;border:1px solid var(--border-color);background:var(--bg-subtle);display:flex;align-items:center;justify-content:center;color:var(--text-secondary);">${window.ICONS?.shoppingBag || ''}</div>
+                            <h4 style="margin:0 0 6px; color:var(--text-primary); font-family:var(--store-font-heading); font-weight:500;">Giỏ hàng trống</h4>
+                            <p style="font-size:0.85rem; margin:0 0 16px;">Chọn sản phẩm từ danh mục để bắt đầu đặt hàng.</p>
                             <a href="products.php" class="btn-hero-primary" style="padding:10px 18px; font-size:0.82rem; text-decoration:none;" onclick="Storefront.closeCart()">
                                 Mua sắm ngay
                             </a>
@@ -2888,7 +3726,7 @@
                 }
             }
 
-            const shippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : 30000;
+            const shippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : stdShipFee;
             const grandTotal = Math.max(0, subtotal - discountAmount + shippingFee);
 
             const subtotalEl = document.getElementById('cart-summary-subtotal');
@@ -2946,6 +3784,7 @@
 
         // --- CHECKOUT MODAL LOGIC ---
         openCheckoutModal() {
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel || window.StoreModel.getCartCount() === 0) {
                 this.showToast('Giỏ hàng của bạn đang trống!', 'error');
                 return;
@@ -2965,6 +3804,7 @@
 
         submitOrderForm(e) {
             if (e) e.preventDefault();
+            if (!this.requireCustomerLogin()) return;
             if (!window.StoreModel) return;
 
             const name = document.getElementById('checkout-name')?.value.trim();
@@ -2981,8 +3821,10 @@
 
             const cart = window.StoreModel.getCart();
             const subtotal = window.StoreModel.getCartSubtotal();
-            const freeShipThreshold = 500000;
-            const shippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : 30000;
+            const modalSettings = window.StoreModel.getSettings() || {};
+            const freeShipThreshold = Number(modalSettings.freeShippingThreshold ?? 500000);
+            const stdShipFee = Number(modalSettings.defaultShippingFee ?? 30000);
+            const shippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : stdShipFee;
 
             let discount = 0;
             let couponCode = null;
@@ -3015,8 +3857,8 @@
             if (modalBody) {
                 modalBody.innerHTML = `
                     <div class="order-success-box">
-                        <div class="success-icon-wrap">${window.ICONS?.checkCircle || '✓'}</div>
-                        <h2 style="font-family:var(--store-font-heading); margin:0;">ĐẶT HÀNG THÀNH CÔNG!</h2>
+                        <div class="success-icon-wrap">${window.ICONS?.checkCircle || ''}</div>
+                        <h2 style="font-family:var(--store-font-heading); font-weight:500; margin:0;">Đặt hàng hoàn tất</h2>
                         <p style="color:var(--text-secondary); margin:0; font-size:0.95rem;">
                             Cảm ơn bạn đã tin tưởng VAST STUDIO. Đơn hàng của bạn đã được tiếp nhận và chuyển đến bộ phận đóng gói.
                         </p>
@@ -3074,23 +3916,44 @@
         },
 
         // ======================================================================
-        // QUICK VIEW MODAL
+        // QUICK VIEW MODAL (LIVE MYSQL PRODUCT & VARIANT STOCK)
         // ======================================================================
-        openQuickView(productId) {
+        async openQuickView(productId) {
             if (!window.StoreModel) return;
-            const product = window.StoreModel.getProductById(productId);
-            if (!product) return;
-
-            this.state.quickViewProduct = product;
-            this.state.selectedSize = product.sizes ? product.sizes[0] : 'M';
-            this.state.selectedColor = product.colors ? product.colors[0] : 'Tiêu chuẩn';
-            this.state.quickViewQty = 1;
-
+            let product = window.StoreModel.getProductById(productId);
             const modal = document.getElementById('quickview-modal-overlay');
             const dialog = document.getElementById('quickview-dialog');
             if (!modal || !dialog) return;
 
+            modal.classList.add('active');
+            document.body.style.overflow = 'hidden';
+            dialog.innerHTML = `<button class="quickview-close-btn" onclick="Storefront.closeQuickView()">×</button><div style="padding:48px; text-align:center; width:100%; color:var(--text-muted);">Đang tải thông tin sản phẩm từ kho...</div>`;
+
+            try {
+                const res = await fetch(`api.php?action=product_quickview&id=${encodeURIComponent(productId)}`);
+                const payload = await res.json();
+                if (payload && payload.ok && payload.product) {
+                    product = payload.product;
+                }
+            } catch (err) {}
+
+            if (!product) {
+                dialog.innerHTML = `<button class="quickview-close-btn" onclick="Storefront.closeQuickView()">×</button><div style="padding:48px; text-align:center; width:100%;">Không tìm thấy sản phẩm.</div>`;
+                return;
+            }
+
+            this.state.quickViewProduct = product;
+            const variants = Array.isArray(product.variants) ? product.variants : [];
+            const firstInStock = variants.find(v => Number(v.stock) > 0);
+            this.state.selectedColor = firstInStock ? firstInStock.color : (product.colors ? product.colors[0] : 'Tiêu chuẩn');
+            this.state.selectedSize = firstInStock ? firstInStock.size : (product.sizes ? product.sizes[0] : 'M');
+            this.state.quickViewQty = 1;
+
+            const gallery = Array.isArray(product.gallery) && product.gallery.length > 0
+                ? product.gallery
+                : [product.image].filter(Boolean);
             const hasSale = product.originalPrice && product.originalPrice > product.price;
+            const discountPct = hasSale ? Math.round((1 - product.price / product.originalPrice) * 100) : 0;
 
             dialog.innerHTML = `
                 <button class="quickview-close-btn" onclick="Storefront.closeQuickView()">×</button>
@@ -3102,30 +3965,24 @@
 
                 <div class="quickview-body">
                     <div>
-                        <span class="card-category">${product.category} | ${product.collection}</span>
+                        <span class="card-category">${product.category || 'Thời trang'}${product.collection ? ' | ' + product.collection : ''}</span>
                         <h2 class="quickview-title">${product.name}</h2>
-                        <span class="quickview-sku">SKU: ${product.sku}</span>
+                        <span class="quickview-sku">SKU: ${product.sku || 'VAST'}</span>
                     </div>
 
-                    <div class="card-price-row" style="margin:0;">
+                    <div class="card-price-row" style="margin:0; align-items:center; gap:10px;">
                         <span class="card-price-current" style="font-size:1.4rem;">${this.formatMoney(product.price)}</span>
                         ${hasSale ? `<span class="card-price-old" style="font-size:1rem;">${this.formatMoney(product.originalPrice)}</span>` : ''}
+                        ${discountPct > 0 ? `<span class="quickview-discount-pill">-${discountPct}%</span>` : ''}
                     </div>
 
-                    <p class="quickview-desc">${product.description}</p>
+                    <p class="quickview-desc">${product.description || ''}</p>
 
                     <div class="quickview-option-group">
                         <span class="option-group-label">
                             Màu sắc: <strong id="qv-selected-color-label">${this.state.selectedColor}</strong>
                         </span>
-                        <div class="quickview-pills-row">
-                            ${(product.colors || []).map((c, i) => `
-                                <button class="quickview-pill-btn ${i === 0 ? 'active' : ''}" 
-                                        onclick="Storefront.selectQuickViewColor('${c}', this)">
-                                    ${c}
-                                </button>
-                            `).join('')}
-                        </div>
+                        <div class="quickview-pills-row" id="qv-colors-row"></div>
                     </div>
 
                     <div class="quickview-option-group">
@@ -3135,39 +3992,96 @@
                                 Bảng chọn size
                             </a>
                         </div>
-                        <div class="quickview-pills-row">
-                            ${(product.sizes || []).map((s, i) => `
-                                <button class="quickview-pill-btn ${i === 0 ? 'active' : ''}" 
-                                        onclick="Storefront.selectQuickViewSize('${s}', this)">
-                                    ${s}
-                                </button>
-                            `).join('')}
-                        </div>
+                        <div class="quickview-pills-row" id="qv-sizes-row"></div>
                     </div>
 
-                    <div style="display:flex; gap:12px; align-items:center; margin-top:8px;">
-                        <div class="qty-control" style="height:44px;">
-                            <button class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(-1)">-</button>
-                            <span class="qty-value" id="qv-qty-display" style="width:40px; font-size:0.95rem;">1</span>
-                            <button class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(1)">+</button>
-                        </div>
+                    <div class="quickview-stock-hint" id="qv-stock-status">Đang kiểm tra tồn kho...</div>
 
-                        <button class="btn-hero-primary" onclick="Storefront.submitQuickViewAddToCart()" style="flex:1; justify-content:center; padding:12px 20px;">
-                            ${window.ICONS?.shoppingBag || ''} Thêm Vào Giỏ
-                        </button>
-                    </div>
+                    ${this.isCustomerLoggedIn() ? `
+                        <div style="display:flex; gap:12px; align-items:center; margin-top:4px;">
+                            <div class="qty-control" style="height:44px;">
+                                <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(-1)">-</button>
+                                <span class="qty-value" id="qv-qty-display" style="width:40px; font-size:0.95rem;">1</span>
+                                <button type="button" class="qty-btn" style="width:36px; height:44px;" onclick="Storefront.adjustQuickViewQty(1)">+</button>
+                            </div>
+
+                            <button type="button" id="qv-add-cart-btn" class="btn-hero-primary" onclick="Storefront.submitQuickViewAddToCart()" style="flex:1; justify-content:center; padding:12px 20px;">
+                                ${window.ICONS?.shoppingBag || ''} Thêm Vào Giỏ
+                            </button>
+                        </div>
+                    ` : `
+                        <a class="btn-hero-primary" href="${this.customerLoginUrl()}" style="display:flex;justify-content:center;text-decoration:none;padding:12px 20px;margin-top:4px">
+                            Đăng nhập để đặt hàng
+                        </a>
+                    `}
 
                     <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px dashed var(--border-color); padding-top:10px; margin-top:4px;">
-                        <a href="product-detail.php?id=${product.id}" style="color:var(--text-primary); font-size:0.85rem; font-weight:700; text-decoration:underline;">
-                            Xem trang chi tiết sản phẩm đầy đủ →
+                        <a href="product-detail.php?id=${encodeURIComponent(product.id)}" style="color:var(--text-primary); font-size:0.85rem; font-weight:700; text-decoration:underline;">
+                            Xem chi tiết sản phẩm →
                         </a>
                         <span style="font-size:0.78rem; color:var(--text-muted);">Đổi trả 30 ngày</span>
                     </div>
                 </div>
             `;
 
-            modal.classList.add('active');
-            document.body.style.overflow = 'hidden';
+            this.renderQuickViewVariants();
+        },
+
+        switchQuickViewImage(src, btn) {
+            const img = document.getElementById('qv-main-img');
+            if (img) img.src = src;
+            document.querySelectorAll('.quickview-thumb-btn').forEach(b => b.classList.remove('active'));
+            if (btn) btn.classList.add('active');
+        },
+
+        renderQuickViewVariants() {
+            const product = this.state.quickViewProduct;
+            if (!product || !window.StoreModel) return;
+
+            const colorsRow = document.getElementById('qv-colors-row');
+            const sizesRow = document.getElementById('qv-sizes-row');
+            const variants = Array.isArray(product.variants) ? product.variants : [];
+
+            if (colorsRow) {
+                colorsRow.innerHTML = (product.colors || []).map(c => {
+                    const colorTotal = variants.length > 0
+                        ? variants.filter(v => v.color === c).reduce((s, v) => s + (Number(v.stock) || 0), 0)
+                        : (Number(product.stock) || 0);
+                    const disabled = colorTotal <= 0;
+                    const active = this.state.selectedColor === c;
+                    return `<button type="button" class="quickview-pill-btn ${active ? 'active' : ''} ${disabled ? 'disabled' : ''}" ${disabled ? 'disabled title="Màu này đã hết hàng"' : ''} onclick="Storefront.selectQuickViewColor('${c.replace(/'/g, "\\'")}')">${c}${disabled ? ' (Hết)' : ''}</button>`;
+                }).join('');
+            }
+
+            if (sizesRow) {
+                sizesRow.innerHTML = (product.sizes || []).map(s => {
+                    const stock = window.StoreModel.getVariantStock(product, s, this.state.selectedColor);
+                    const disabled = stock <= 0;
+                    const active = this.state.selectedSize === s;
+                    return `<button type="button" class="quickview-pill-btn ${active ? 'active' : ''} ${disabled ? 'disabled' : ''}" ${disabled ? 'disabled title="Size này đã hết hàng"' : ''} onclick="Storefront.selectQuickViewSize('${s.replace(/'/g, "\\'")}')">${s}${disabled ? ' (Hết)' : ''}</button>`;
+                }).join('');
+            }
+
+            const currentStock = window.StoreModel.getVariantStock(product, this.state.selectedSize, this.state.selectedColor);
+            const stockEl = document.getElementById('qv-stock-status');
+            const addBtn = document.getElementById('qv-add-cart-btn');
+
+            if (currentStock > 0 && this.state.quickViewQty > currentStock) {
+                this.state.quickViewQty = currentStock;
+            }
+            const qtyDisplay = document.getElementById('qv-qty-display');
+            if (qtyDisplay) qtyDisplay.textContent = this.state.quickViewQty;
+
+            if (stockEl) {
+                stockEl.innerHTML = currentStock > 0
+                    ? `Tình trạng kho (${this.state.selectedSize} / ${this.state.selectedColor}): <strong style="color:var(--store-emerald);">Còn ${currentStock} sản phẩm</strong>`
+                    : `<strong style="color:var(--store-red);">Phân loại ${this.state.selectedSize} / ${this.state.selectedColor} đã hết hàng</strong>`;
+            }
+            if (addBtn) {
+                addBtn.disabled = currentStock <= 0;
+                addBtn.style.opacity = currentStock <= 0 ? '0.45' : '1';
+                addBtn.style.cursor = currentStock <= 0 ? 'not-allowed' : 'pointer';
+            }
         },
 
         closeQuickView() {
@@ -3175,15 +4089,20 @@
             document.body.style.overflow = '';
         },
 
-        selectQuickViewSize(size, btn) {
+        selectQuickViewSize(size) {
+            const product = this.state.quickViewProduct;
+            if (!product || !window.StoreModel) return;
+            const stock = window.StoreModel.getVariantStock(product, size, this.state.selectedColor);
+            if (stock <= 0) return;
             this.state.selectedSize = size;
             const label = document.getElementById('qv-selected-size-label');
             if (label) label.textContent = size;
-            btn.parentElement.querySelectorAll('.quickview-pill-btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
+            this.renderQuickViewVariants();
         },
 
-        selectQuickViewColor(color, btn) {
+        selectQuickViewColor(color) {
+            const product = this.state.quickViewProduct;
+            if (!product || !window.StoreModel) return;
             this.state.selectedColor = color;
             const label = document.getElementById('qv-selected-color-label');
             if (label) label.textContent = color;
@@ -3201,21 +4120,45 @@
         },
 
         adjustQuickViewQty(delta) {
-            this.state.quickViewQty = Math.max(1, this.state.quickViewQty + delta);
+            const product = this.state.quickViewProduct;
+            const maxStock = product && window.StoreModel
+                ? window.StoreModel.getVariantStock(product, this.state.selectedSize, this.state.selectedColor)
+                : 99;
+            const next = Math.max(1, this.state.quickViewQty + delta);
+            if (maxStock > 0 && next > maxStock) {
+                this.showToast(`Số lượng tối đa cho phân loại này là ${maxStock}`, 'error');
+                this.state.quickViewQty = maxStock;
+            } else {
+                this.state.quickViewQty = next;
+            }
             const display = document.getElementById('qv-qty-display');
             if (display) display.textContent = this.state.quickViewQty;
         },
 
         submitQuickViewAddToCart() {
+            if (!this.requireCustomerLogin()) return;
             const product = this.state.quickViewProduct;
             if (!product || !window.StoreModel) return;
+            const maxStock = window.StoreModel.getVariantStock(product, this.state.selectedSize, this.state.selectedColor);
+            if (maxStock <= 0) {
+                this.showToast('Phân loại này đã hết hàng!', 'error');
+                return;
+            }
+            if (this.state.quickViewQty > maxStock) {
+                this.showToast(`Chỉ còn ${maxStock} sản phẩm trong kho!`, 'error');
+                return;
+            }
 
-            window.StoreModel.addToCart(
-                product, 
-                this.state.selectedSize, 
-                this.state.selectedColor, 
+            const added = window.StoreModel.addToCart(
+                product,
+                this.state.selectedSize,
+                this.state.selectedColor,
                 this.state.quickViewQty
             );
+            if (!added) {
+                this.showToast('Sản phẩm đã hết hàng!', 'error');
+                return;
+            }
 
             this.closeQuickView();
             this.showToast(`Đã thêm ${this.state.quickViewQty}x "${product.name}" vào giỏ hàng`, 'success');
@@ -3352,6 +4295,18 @@
             }).catch(() => {
                 this.showToast(`Mã ưu đãi: ${code}`, 'info');
             });
+        },
+
+        toggleCustomerPanel(panelId, forceOpen) {
+            const el = document.getElementById(panelId);
+            if (!el) return;
+            const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : el.hasAttribute('hidden');
+            if (shouldOpen) {
+                el.removeAttribute('hidden');
+                el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            } else {
+                el.setAttribute('hidden', '');
+            }
         },
 
         closeAllModals() {

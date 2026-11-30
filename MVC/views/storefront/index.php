@@ -13,43 +13,43 @@ include __DIR__ . '/../partials/header.php';
                 <div class="hero-content">
                     <div class="hero-pill">
                         <span class="hero-pill-dot"></span>
-                        <span>Spring / Summer Drop 2026</span>
+                        <span>Bộ sưu tập Xuân / Hè 2026</span>
                     </div>
 
                     <h1 class="hero-title">
-                        REDEFINING <span class="highlight">MODERN STREETWEAR</span> & MINIMALIST AESTHETICS
+                        Thiết kế <span class="highlight">Streetwear Tối Giản</span> chuẩn phom Á Đông
                     </h1>
 
                     <p class="hero-desc">
-                        Khám phá các thiết kế thời trang đường phố đương đại: Form boxy phóng khoáng, chất vải dệt kỹ thuật cao cấp 280-400GSM và đường may trần đè chuẩn form Á Đông.
+                        Áo thun boxy, quần cargo dù và denim thô từ chất vải cotton dệt kỹ thuật 280–400GSM, đường may trần đè 2 kim đứng phom tự nhiên.
                     </p>
 
                     <div class="hero-actions">
                         <a href="products.php" class="btn-hero-primary">
-                            <span>Khám phá Bộ Sưu Tập</span>
+                            <span>Xem bộ sưu tập</span>
                             <span data-icon="arrowRight"></span>
                         </a>
                         <a href="#bestsellers" class="btn-hero-outline">
-                            <span>Xem Best Sellers</span>
+                            <span>Sản phẩm bán chạy</span>
                         </a>
                     </div>
 
                     <div class="hero-stats-row">
                         <div class="stat-item">
-                            <span class="stat-num">150+</span>
-                            <span class="stat-label">Sản phẩm sẵn có</span>
+                            <span class="stat-num">280–400</span>
+                            <span class="stat-label">Định lượng GSM</span>
                         </div>
                         <div class="stat-item">
                             <span class="stat-num">100%</span>
                             <span class="stat-label">Cotton tự nhiên</span>
                         </div>
                         <div class="stat-item">
-                            <span class="stat-num">4.9/5</span>
-                            <span class="stat-label">Đánh giá 5 sao</span>
+                            <span class="stat-num">30 ngày</span>
+                            <span class="stat-label">Đổi size tại nhà</span>
                         </div>
                         <div class="stat-item">
-                            <span class="stat-num">5.000+</span>
-                            <span class="stat-label">Khách hàng VIP</span>
+                            <span class="stat-num">2 cửa hàng</span>
+                            <span class="stat-label">Hà Nội &amp; TP.HCM</span>
                         </div>
                     </div>
                 </div>
@@ -59,9 +59,9 @@ include __DIR__ . '/../partials/header.php';
                     <div class="hero-floating-tag">
                         <div>
                             <p class="tag-title">Monochrome Drop 2026</p>
-                            <p class="tag-subtitle">Phiên bản giới hạn thiết kế độc quyền</p>
+                            <p class="tag-subtitle">Áo thun heavyweight và quần cargo mới</p>
                         </div>
-                        <a href="products.php" class="tag-badge">MUA NGAY</a>
+                        <a href="products.php" class="tag-badge">Xem ngay</a>
                     </div>
                 </div>
             </div>
@@ -219,9 +219,9 @@ include __DIR__ . '/../partials/header.php';
         <div class="store-container">
             <div class="section-header-row">
                 <div class="section-title-wrap">
-                    <span class="section-label">Editorial Lookbook</span>
-                    <h2 class="section-heading">VAST STREETWEAR VIBES</h2>
-                    <p class="section-subheading">Phong cách phối đồ tối giản, tinh tế mang đậm tinh thần tự do của giới trẻ thành thị.</p>
+                    <span class="section-label">Lookbook</span>
+                    <h2 class="section-heading">Phối đồ cùng VAST Studio</h2>
+                    <p class="section-subheading">Cách phối lớp tối giản ứng dụng hàng ngày từ các mẫu chủ lực của mùa này.</p>
                 </div>
             </div>
 
@@ -255,15 +255,15 @@ include __DIR__ . '/../partials/header.php';
         <div class="store-container">
             <div class="section-header-row" style="text-align: center; justify-content: center;">
                 <div class="section-title-wrap" style="align-items: center;">
-                    <span class="section-label">Đánh giá từ khách hàng</span>
-                    <h2 class="section-heading">Khách hàng nói gì về VAST?</h2>
-                    <p class="section-subheading">Hơn 5.000 tín đồ streetwear trên toàn quốc đã lựa chọn trang phục VAST STUDIO.</p>
+                    <span class="section-label">Phản hồi thực tế</span>
+                    <h2 class="section-heading">Đánh giá từ người mặc</h2>
+                    <p class="section-subheading">Ghi nhận trải nghiệm về độ dày vải, đường may và phom dáng sau khi sử dụng.</p>
                 </div>
             </div>
 
             <div class="testimonials-grid">
                 <div class="testimonial-card">
-                    <div class="testimonial-stars">★★★★★</div>
+                    <div class="testimonial-stars" style="font-size: 0.78rem; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; color: var(--store-gold);">Đánh giá 5/5</div>
                     <p class="testimonial-quote">
                         "Áo Boxy Tee chất vải 280GSM đỉnh thật sự, giặt máy không bị bai nhão cổ áo. Form áo đứng dáng, che khuyết điểm vai cực tốt. Mình đã mua đủ 3 màu."
                     </p>
@@ -277,7 +277,7 @@ include __DIR__ . '/../partials/header.php';
                 </div>
 
                 <div class="testimonial-card">
-                    <div class="testimonial-stars">★★★★★</div>
+                    <div class="testimonial-stars" style="font-size: 0.78rem; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; color: var(--store-gold);">Đánh giá 5/5</div>
                     <p class="testimonial-quote">
                         "Quần Parachute Cargo có thể rút bo gấu linh hoạt theo phong cách ống suông hoặc ống bo cực kỳ ưng ý. Giao hàng hỏa tốc trong 24h, đóng gói hộp đen rất sang trọng."
                     </p>
@@ -291,7 +291,7 @@ include __DIR__ . '/../partials/header.php';
                 </div>
 
                 <div class="testimonial-card">
-                    <div class="testimonial-stars">★★★★★</div>
+                    <div class="testimonial-stars" style="font-size: 0.78rem; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; color: var(--store-gold);">Đánh giá 5/5</div>
                     <p class="testimonial-quote">
                         "Bomber da dạ cầm nặng tay, đường thêu xù 3D sắc sảo. So với các brand local khác thì độ hoàn thiện của VAST STUDIO vượt trội hoàn toàn so với mức giá."
                     </p>
@@ -311,16 +311,16 @@ include __DIR__ . '/../partials/header.php';
     <section class="store-section" id="flagship" style="background: var(--bg-surface); border-top: 1px solid var(--border-color);">
         <div class="store-container">
             <div class="newsletter-section">
-                <span class="section-label">Gia nhập cộng đồng VAST</span>
-                <h2 style="font-family: var(--store-font-heading); font-size: 2rem; margin: 0; text-transform: uppercase;">
-                    Nhận Voucher Giảm 10% Cho Đơn Hàng Đầu Tiên
+                <span class="section-label">Bản tin cửa hàng</span>
+                <h2 style="font-family: var(--store-font-heading); font-size: 1.75rem; font-weight: 500; margin: 0;">
+                    Nhận mã giảm 10% cho đơn hàng đầu tiên
                 </h2>
-                <p style="color: var(--text-secondary); max-width: 540px; margin: 0; font-size: 0.95rem;">
-                    Đăng ký email để nhận thông báo sớm nhất về các đợt mở bán Limited Drop và đặc quyền dành riêng cho thành viên VAST Black Card.
+                <p style="color: var(--text-secondary); max-width: 500px; margin: 0; font-size: 0.94rem;">
+                    Nhận thông báo lịch mở bán đợt hàng mới và lịch restock các mẫu hết size tại showroom.
                 </p>
-                <form class="newsletter-form" onsubmit="event.preventDefault(); Storefront.showToast('Cảm ơn bạn đã đăng ký! Mã giảm giá 10% đã gửi vào hộp thư.', 'success'); this.reset();">
-                    <input type="email" class="newsletter-input" placeholder="Nhập địa chỉ email của bạn..." required>
-                    <button type="submit" class="btn-newsletter-submit">Đăng Ký Ngay</button>
+                <form class="newsletter-form" onsubmit="event.preventDefault(); Storefront.showToast('Đã ghi nhận email đăng ký nhận thông báo từ VAST STUDIO', 'success'); this.reset();">
+                    <input type="email" class="newsletter-input" placeholder="Email của bạn" required>
+                    <button type="submit" class="btn-newsletter-submit">Đăng ký</button>
                 </form>
             </div>
         </div>

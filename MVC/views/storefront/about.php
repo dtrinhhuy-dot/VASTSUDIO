@@ -11,9 +11,9 @@ include __DIR__ . '/../partials/header.php';
         <!-- Hero Section -->
         <section class="about-hero-section">
             <div class="store-container">
-                <span class="section-label">Câu Chuyện Thương Hiệu</span>
-                <h1 style="font-family: var(--store-font-heading); font-size: clamp(2.2rem, 4vw, 3.5rem); font-weight: 800; margin: 12px 0 16px; text-transform: uppercase;">
-                    REDEFINING MODERN STREETWEAR
+                <span class="section-label">Về thương hiệu</span>
+                <h1 style="font-family: var(--store-font-heading); font-size: clamp(2rem, 3.8vw, 3.2rem); font-weight: 500; margin: 12px 0 16px; letter-spacing: -0.02em;">
+                    Thời trang đường phố tối giản cho phom dáng Á Đông
                 </h1>
                 <p style="color: var(--text-secondary); max-width: 680px; margin: 0 auto; font-size: 1.1rem; line-height: 1.6;">
                     <strong>VAST STUDIO</strong> sinh ra từ tình yêu mãnh liệt với thời trang đường phố tối giản và khát vọng mang đến những thiết kế chỉn chu, bền bỉ và tôn vinh phom dáng người Việt.
@@ -97,7 +97,7 @@ include __DIR__ . '/../partials/header.php';
 
                 <div style="display: flex; flex-direction: column; gap: 24px;">
                     <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 24px; display: flex; gap: 20px; align-items: flex-start;">
-                        <span style="font-family: var(--store-font-heading); font-size: 1.6rem; font-weight: 800; color: var(--store-gold);">2024</span>
+                        <span style="font-family: var(--store-font-heading); font-size: 1.5rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--store-gold);">2024</span>
                         <div>
                             <h4 style="margin: 0 0 4px; font-size: 1.05rem;">Khởi Đầu Tại Hà Nội</h4>
                             <p style="margin: 0; color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5;">
@@ -107,7 +107,7 @@ include __DIR__ . '/../partials/header.php';
                     </div>
 
                     <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 24px; display: flex; gap: 20px; align-items: flex-start;">
-                        <span style="font-family: var(--store-font-heading); font-size: 1.6rem; font-weight: 800; color: var(--store-gold);">2025</span>
+                        <span style="font-family: var(--store-font-heading); font-size: 1.5rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--store-gold);">2025</span>
                         <div>
                             <h4 style="margin: 0 0 4px; font-size: 1.05rem;">Mở Rộng Flagship Store TP.HCM</h4>
                             <p style="margin: 0; color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5;">
@@ -117,7 +117,7 @@ include __DIR__ . '/../partials/header.php';
                     </div>
 
                     <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 24px; display: flex; gap: 20px; align-items: flex-start;">
-                        <span style="font-family: var(--store-font-heading); font-size: 1.6rem; font-weight: 800; color: var(--store-gold);">2026</span>
+                        <span style="font-family: var(--store-font-heading); font-size: 1.5rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--store-gold);">2026</span>
                         <div>
                             <h4 style="margin: 0 0 4px; font-size: 1.05rem;">Ra Mắt Monochrome & Winter Outerwear Drop</h4>
                             <p style="margin: 0; color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5;">
