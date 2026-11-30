@@ -324,9 +324,16 @@ require_once __DIR__ . '/../../../includes/config.php';
         window.__VAST_SESSION_USER__ = <?= json_encode($_SESSION['customer_user_profile'] ?? null, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
         window.__VAST_LIVE_CATALOG__ = <?= json_encode($liveCatalogJson, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     </script>
-    <script src="js/icons.js?v=202611281757"></script>
-    <script src="js/models/StoreModel.js?v=202611281757"></script>
-    <script src="js/storefront.js?v=202611281757"></script>
+    <script src="js/icons.js?v=202611302210"></script>
+    <script src="js/models/StoreModel.js?v=202611302211"></script>
+    <script>
+        if (window.StoreModel && window.__VAST_LIVE_CATALOG__ &&
+            Array.isArray(window.__VAST_LIVE_CATALOG__.products) &&
+            window.__VAST_LIVE_CATALOG__.products.length > 0) {
+            window.StoreModel.syncLiveCatalog(window.__VAST_LIVE_CATALOG__);
+        }
+    </script>
+    <script src="js/storefront.js?v=202611302211"></script>
     <?= $extraScripts ?? '' ?>
     <script>
         // Inline SVG Icon replacement

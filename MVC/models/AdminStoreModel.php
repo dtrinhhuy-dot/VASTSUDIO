@@ -113,6 +113,7 @@ class AdminStoreModel
             'stock' => max(0, (int)$input['stock']),
             'sizes' => json_encode($this->splitList($input['sizes']), JSON_UNESCAPED_UNICODE),
             'colors' => json_encode($this->splitList($input['colors']), JSON_UNESCAPED_UNICODE),
+            'color_images_json' => $this->encodeColorImages($input['color_images'] ?? ''),
             'image' => trim($input['image'] ?? '') ?: null,
             'description' => trim($input['description'] ?? ''),
             'status' => ($input['status'] ?? '') === 'draft' ? 'draft' : 'active',
@@ -123,7 +124,8 @@ class AdminStoreModel
             $statement = $this->db->prepare(
                 'UPDATE products SET name = :name, sku = :sku, category = :category,
                  collection_id = :collection_id, price = :price, original_price = :original_price,
-                 stock = :stock, sizes = :sizes, colors = :colors, image = :image,
+                 stock = :stock, sizes = :sizes, colors = :colors, color_images_json = :color_images_json,
+                 image = :image,
                  description = :description, status = :status WHERE id = :id'
             );
             $statement->execute($values);
@@ -136,10 +138,10 @@ class AdminStoreModel
         $statement = $this->db->prepare(
             'INSERT INTO products
              (id, name, sku, category, collection_id, price, original_price, stock,
-              sizes, colors, image, description, status, sales_count, created_at)
+              sizes, colors, color_images_json, image, description, status, sales_count, created_at)
              VALUES
              (:id, :name, :sku, :category, :collection_id, :price, :original_price, :stock,
-              :sizes, :colors, :image, :description, :status, :sales_count, :created_at)'
+              :sizes, :colors, :color_images_json, :image, :description, :status, :sales_count, :created_at)'
         );
         $statement->execute($values);
     }
@@ -262,6 +264,33 @@ class AdminStoreModel
     public function updateOrderStatus(string $id, string $status): bool
     {
         throw new InvalidArgumentException('Thao tác cập nhật trạng thái tự do đã bị khóa. Vui lòng sử dụng quy trình xử lý từng bước.');
+    }
+
+    public function updatePaymentStatus(string $id, string $status): void
+    {
+        if (!in_array($status, ['pending', 'paid', 'refunded'], true)) {
+            throw new InvalidArgumentException('Trạng thái thanh toán không hợp lệ.');
+        }
+
+        if ($this->legacySchema) {
+            $order = $this->db->prepare("SELECT id FROM orders WHERE order_code = :id LIMIT 1");
+            $order->execute(['id' => $id]);
+            $numericId = $order->fetchColumn();
+            if ($numericId === false) {
+                throw new InvalidArgumentException('Không tìm thấy đơn hàng.');
+            }
+            $this->db->prepare("UPDATE payments SET status = :status WHERE order_id = :id")
+                ->execute(['status' => $status, 'id' => (int)$numericId]);
+            return;
+        }
+
+        $order = $this->db->prepare("UPDATE orders SET payment_status = :status WHERE id = :id");
+        $order->execute(['status' => $status, 'id' => $id]);
+        if ($order->rowCount() === 0) {
+            throw new InvalidArgumentException('Không tìm thấy đơn hàng.');
+        }
+        $this->db->prepare("UPDATE payments SET status = :status WHERE order_id = :id")
+            ->execute(['status' => $status, 'id' => $id]);
     }
 
     public function getCollections(): array
@@ -615,6 +644,7 @@ class AdminStoreModel
             'stock_quantity' => max(0, (int)$input['stock']),
             'sizes_json' => json_encode($this->splitList($input['sizes']), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             'colors_json' => json_encode($this->splitList($input['colors']), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'color_images_json' => $this->encodeColorImages($input['color_images'] ?? ''),
             'image_url' => trim($input['image'] ?? '') ?: null,
             'description' => trim($input['description'] ?? ''),
             'status' => ($input['status'] ?? '') === 'draft' ? 'draft' : 'active',
@@ -628,7 +658,7 @@ class AdminStoreModel
                  SET name = :name, sku = :sku, category = :category,
                      collection_name = :collection_name, price = :price,
                      original_price = :original_price, stock_quantity = :stock_quantity,
-                     sizes_json = :sizes_json, colors_json = :colors_json,
+                     sizes_json = :sizes_json, colors_json = :colors_json, color_images_json = :color_images_json,
                      image_url = :image_url, description = :description,
                      status = :status, is_active = :is_active
                  WHERE id = :id'
@@ -642,10 +672,10 @@ class AdminStoreModel
         $statement = $this->db->prepare(
             'INSERT INTO products
              (name, sku, category, collection_name, price, original_price, stock_quantity,
-              sizes_json, colors_json, image_url, description, status, is_active, sales_count)
+              sizes_json, colors_json, color_images_json, image_url, description, status, is_active, sales_count)
              VALUES
              (:name, :sku, :category, :collection_name, :price, :original_price, :stock_quantity,
-              :sizes_json, :colors_json, :image_url, :description, :status, :is_active, :sales_count)'
+              :sizes_json, :colors_json, :color_images_json, :image_url, :description, :status, :is_active, :sales_count)'
         );
         $statement->execute($values);
         $newId = (int)$this->db->lastInsertId();
@@ -736,10 +766,50 @@ class AdminStoreModel
         }));
     }
 
+    private function encodeColorImages(string $value): string
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return json_encode([], JSON_UNESCAPED_UNICODE);
+        }
+        $decoded = json_decode($value, true);
+        if (!is_array($decoded)) {
+            throw new InvalidArgumentException('Ảnh theo màu phải là JSON hợp lệ.');
+        }
+        $result = [];
+        foreach ($decoded as $color => $url) {
+            $color = trim((string)$color);
+            if ($color === '') {
+                continue;
+            }
+            if (!is_string($url)) {
+                throw new InvalidArgumentException("URL ảnh của màu '{$color}' phải là chuỗi.");
+            }
+            $url = trim($url);
+            if ($url === '') {
+                continue;
+            }
+            if ($url !== '' && !filter_var($url, FILTER_VALIDATE_URL)) {
+                throw new InvalidArgumentException("URL ảnh của màu '{$color}' không hợp lệ.");
+            }
+            $result[$color] = $url;
+        }
+        return json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
+
     private function mapProduct(array $product): array
     {
         $product['sizes'] = json_decode($product['sizes'] ?? '[]', true) ?: [];
         $product['colors'] = json_decode($product['colors'] ?? '[]', true) ?: [];
+        $storedColorImages = $product['color_images_json'] ?? null;
+        $colorImages = json_decode((string)($storedColorImages ?? '[]'), true);
+        if (($storedColorImages === null || $storedColorImages === '') && isset($product['gallery_json'])) {
+            $legacyImages = json_decode($product['gallery_json'], true);
+            $colorImages = is_array($legacyImages) && !array_is_list($legacyImages) ? $legacyImages : [];
+        }
+        $product['color_images_json'] = is_array($colorImages)
+            ? json_encode($colorImages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            : '';
         $product['price'] = (float)$product['price'];
         $product['original_price'] = $product['original_price'] === null ? null : (float)$product['original_price'];
         $product['stock'] = (int)$product['stock'];

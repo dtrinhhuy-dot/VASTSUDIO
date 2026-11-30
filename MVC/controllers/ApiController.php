@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../models/OrderService.php';
+require_once __DIR__ . '/../models/StoreOrderModel.php';
 
 class ApiController
 {
@@ -65,9 +66,21 @@ class ApiController
                     if (!is_array($payload)) {
                         $payload = $_POST;
                     }
-                    $sessionUserId = isset($_SESSION['customer_user_id']) ? (int)$_SESSION['customer_user_id'] : null;
-                    $order = $service->createOrderFromCheckout($payload, $sessionUserId);
-                    echo json_encode(['ok' => true, 'order' => $this->formatPublicOrder($order)], JSON_UNESCAPED_UNICODE);
+                    $storeOrder = new StoreOrderModel($db);
+                    $order = $storeOrder->createOrder([
+                        'name' => (string)($payload['customerName'] ?? ''),
+                        'phone' => (string)($payload['customerPhone'] ?? ''),
+                        'email' => (string)($payload['customerEmail'] ?? ''),
+                        'city' => (string)($payload['city'] ?? ''),
+                        'ward' => (string)($payload['ward'] ?? ''),
+                        'addressDetail' => (string)($payload['addressDetail'] ?? ''),
+                        'note' => (string)($payload['note'] ?? ''),
+                        'paymentMethod' => (($payload['paymentCode'] ?? 'COD') === 'QR') ? 'QR' : 'COD',
+                        'shippingMethod' => (($payload['shippingType'] ?? 'standard') === 'express') ? 'express' : 'standard',
+                        'items' => $payload['items'] ?? [],
+                        'couponCode' => (string)($payload['couponCode'] ?? ''),
+                    ]);
+                    echo json_encode(['ok' => true, 'order' => $order], JSON_UNESCAPED_UNICODE);
                     return;
 
                 default:

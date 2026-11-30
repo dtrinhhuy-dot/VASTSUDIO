@@ -17,11 +17,22 @@ class OrderService
 
     public function getStorefrontCatalog(): array
     {
+        $collections = $this->db->query(
+            "SELECT id, name, slug, description, banner, status
+             FROM collections
+             WHERE status = 'active'
+             ORDER BY created_at DESC"
+        )->fetchAll();
+        $collectionNames = [];
+        foreach ($collections as $collection) {
+            $collectionNames[(string)$collection['id']] = (string)$collection['name'];
+        }
+
         $productsRows = $this->db->query(
             "SELECT p.*,
-                    COALESCE(NULLIF(p.status, ''), IF(p.is_active = 1, 'active', 'draft')) AS computed_status
+                    COALESCE(NULLIF(p.status, ''), 'active') AS computed_status
              FROM products p
-             WHERE p.is_active = 1 AND COALESCE(NULLIF(p.status, ''), 'active') = 'active'
+             WHERE COALESCE(NULLIF(p.status, ''), 'active') = 'active'
              ORDER BY p.sales_count DESC, p.id ASC"
         )->fetchAll();
 
@@ -29,30 +40,49 @@ class OrderService
 
         $products = [];
         foreach ($productsRows as $row) {
-            $pid = (int)$row['id'];
+            $pid = (string)$row['id'];
             $sizes = json_decode((string)($row['sizes_json'] ?? '[]'), true) ?: ['Freesize'];
+            if (isset($row['sizes'])) {
+                $sizes = json_decode((string)$row['sizes'], true) ?: ['Freesize'];
+            }
             $colors = json_decode((string)($row['colors_json'] ?? '[]'), true) ?: ['Tiêu chuẩn'];
+            if (isset($row['colors'])) {
+                $colors = json_decode((string)$row['colors'], true) ?: ['Tiêu chuẩn'];
+            }
             $gallery = json_decode((string)($row['gallery_json'] ?? '[]'), true);
-            $primaryImage = $row['image_url'] ?: ($row['fallback_image'] ?? '');
-            if (!is_array($gallery) || !$gallery) {
+            $storedColorImages = $row['color_images_json'] ?? null;
+            $colorImages = json_decode((string)($storedColorImages ?? '[]'), true);
+            if (($storedColorImages === null || $storedColorImages === '') &&
+                is_array($gallery) && !array_is_list($gallery)) {
+                $colorImages = $gallery;
+            }
+            $primaryImage = $row['image_url'] ?? $row['image'] ?? '';
+            $primaryImage = $primaryImage ?: ($row['fallback_image'] ?? '');
+            if (!is_array($gallery) || !array_is_list($gallery)) {
+                $gallery = [];
+            }
+            if (!$gallery) {
                 $gallery = array_values(array_filter([$primaryImage]));
+            }
+            if (!is_array($colorImages)) {
+                $colorImages = [];
             }
 
             $variants = $variantsByProduct[$pid] ?? [];
             $totalVariantStock = $variants
-                ? array_sum(array_map(static fn (array $v): int => (int)$v['stock_quantity'], $variants))
-                : (int)$row['stock_quantity'];
+                ? array_sum(array_map(static fn (array $v): int => (int)$v['stock'], $variants))
+                : (int)($row['stock_quantity'] ?? $row['stock'] ?? 0);
 
             $products[] = [
-                'id' => $row['code'] ?: ('PRD-' . $pid),
-                'dbId' => $pid,
+                'id' => $row['code'] ?? $pid,
+                'dbId' => $row['id'],
                 'sku' => (string)($row['sku'] ?? ''),
                 'name' => (string)$row['name'],
                 'category' => (string)($row['category'] ?? 'Thời trang'),
-                'collection' => (string)($row['collection_name'] ?? ''),
+                'collection' => (string)($row['collection_name'] ?? $collectionNames[(string)($row['collection_id'] ?? '')] ?? ''),
                 'price' => (float)$row['price'],
                 'originalPrice' => $row['original_price'] !== null ? (float)$row['original_price'] : null,
-                'stock' => max(0, (int)$row['stock_quantity']),
+                'stock' => max(0, (int)($row['stock_quantity'] ?? $row['stock'] ?? 0)),
                 'variantStockTotal' => $totalVariantStock,
                 'sizes' => $sizes,
                 'colors' => $colors,
@@ -60,6 +90,7 @@ class OrderService
                 'image' => $primaryImage,
                 'fallbackImage' => (string)($row['fallback_image'] ?? ''),
                 'gallery' => $gallery,
+                'colorImages' => $colorImages,
                 'description' => (string)($row['description'] ?? ''),
                 'status' => (string)$row['computed_status'],
                 'salesCount' => (int)$row['sales_count'],
@@ -67,16 +98,9 @@ class OrderService
             ];
         }
 
-        $collections = $this->db->query(
-            "SELECT id, name, slug, description, banner, featured, status
-             FROM collections
-             WHERE status = 'active'
-             ORDER BY featured DESC, created_at DESC"
-        )->fetchAll();
-
         $coupons = $this->db->query(
             "SELECT id, code, description, type, value, min_order AS minOrder, usage_limit AS usageLimit,
-                    usage_count AS usageCount, expiry_date AS expiryDate, status
+                    used_count AS usageCount, expiry_date AS expiryDate, status
              FROM coupons
              WHERE status = 'active'
              ORDER BY created_at DESC"
@@ -101,38 +125,51 @@ class OrderService
 
     public function getProductQuickView(string $idOrCode): ?array
     {
-        $stmt = $this->db->prepare(
-            "SELECT * FROM products WHERE code = :code OR id = :num_id LIMIT 1"
-        );
-        $stmt->execute([
-            'code' => $idOrCode,
-            'num_id' => ctype_digit($idOrCode) ? (int)$idOrCode : 0,
-        ]);
+        $productColumns = array_column($this->db->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
+        $hasCode = in_array('code', $productColumns, true);
+        $sql = $hasCode
+            ? 'SELECT * FROM products WHERE code = :code OR id = :id LIMIT 1'
+            : 'SELECT * FROM products WHERE id = :id LIMIT 1';
+        $stmt = $this->db->prepare($sql);
+        $params = ['id' => $idOrCode];
+        if ($hasCode) {
+            $params['code'] = $idOrCode;
+        }
+        $stmt->execute($params);
         $row = $stmt->fetch();
         if (!$row) {
             return null;
         }
 
-        $pid = (int)$row['id'];
+        $pid = (string)$row['id'];
         $varStmt = $this->db->prepare(
             'SELECT id, size, color, sku_variant, stock_quantity FROM product_variants WHERE product_id = :pid ORDER BY id'
         );
         $varStmt->execute(['pid' => $pid]);
         $variants = $varStmt->fetchAll();
 
-        $sizes = json_decode((string)($row['sizes_json'] ?? '[]'), true) ?: ['Freesize'];
-        $colors = json_decode((string)($row['colors_json'] ?? '[]'), true) ?: ['Tiêu chuẩn'];
-        $primaryImage = $row['image_url'] ?: ($row['fallback_image'] ?? '');
+        $sizes = json_decode((string)($row['sizes_json'] ?? $row['sizes'] ?? '[]'), true) ?: ['Freesize'];
+        $colors = json_decode((string)($row['colors_json'] ?? $row['colors'] ?? '[]'), true) ?: ['Tiêu chuẩn'];
+        $primaryImage = ($row['image_url'] ?? $row['image'] ?? '') ?: ($row['fallback_image'] ?? '');
         $gallery = json_decode((string)($row['gallery_json'] ?? '[]'), true);
-        if (!is_array($gallery) || !$gallery) {
+        $storedColorImages = $row['color_images_json'] ?? null;
+        $colorImages = json_decode((string)($storedColorImages ?? '[]'), true);
+        if (($storedColorImages === null || $storedColorImages === '') &&
+            is_array($gallery) && !array_is_list($gallery)) {
+            $colorImages = $gallery;
+        }
+        if (!is_array($gallery) || !array_is_list($gallery) || !$gallery) {
             $gallery = array_values(array_unique(array_filter([
                 $primaryImage,
                 $row['fallback_image'] ?? '',
             ])));
         }
+        if (!is_array($colorImages)) {
+            $colorImages = [];
+        }
 
         return [
-            'id' => $row['code'] ?: ('PRD-' . $pid),
+            'id' => $row['code'] ?? $pid,
             'dbId' => $pid,
             'sku' => (string)($row['sku'] ?? ''),
             'name' => (string)$row['name'],
@@ -140,7 +177,7 @@ class OrderService
             'collection' => (string)($row['collection_name'] ?? ''),
             'price' => (float)$row['price'],
             'originalPrice' => $row['original_price'] !== null ? (float)$row['original_price'] : null,
-            'stock' => max(0, (int)$row['stock_quantity']),
+            'stock' => max(0, (int)($row['stock_quantity'] ?? $row['stock'] ?? 0)),
             'sizes' => $sizes,
             'colors' => $colors,
             'variants' => array_map(static fn (array $v): array => [
@@ -152,6 +189,7 @@ class OrderService
             'image' => $primaryImage,
             'fallbackImage' => (string)($row['fallback_image'] ?? ''),
             'gallery' => $gallery,
+            'colorImages' => $colorImages,
             'description' => (string)($row['description'] ?? ''),
             'salesCount' => (int)$row['sales_count'],
         ];
@@ -1973,7 +2011,7 @@ class OrderService
         $rows = $this->db->query('SELECT * FROM product_variants ORDER BY id')->fetchAll();
         $map = [];
         foreach ($rows as $row) {
-            $map[(int)$row['product_id']][] = [
+            $map[(string)$row['product_id']][] = [
                 'id' => (int)$row['id'],
                 'size' => (string)$row['size'],
                 'color' => (string)$row['color'],
@@ -1987,7 +2025,7 @@ class OrderService
     private function loadSettings(): array
     {
         $settings = [];
-        foreach ($this->db->query('SELECT setting_key, setting_value FROM store_settings') as $row) {
+        foreach ($this->db->query('SELECT setting_key, setting_value FROM settings') as $row) {
             $decoded = json_decode((string)$row['setting_value'], true);
             $settings[$row['setting_key']] = json_last_error() === JSON_ERROR_NONE ? $decoded : $row['setting_value'];
         }

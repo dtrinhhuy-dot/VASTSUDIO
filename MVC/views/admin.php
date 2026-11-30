@@ -828,6 +828,10 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                             <input type="url" name="image" value="<?= $e($editProduct['image'] ?? '') ?>" placeholder="https://example.com/image.jpg">
                                             <small class="product-field-hint">Dùng đường dẫn ảnh trực tiếp (HTTPS).</small>
                                         </label>
+                                        <label class="admin-field form-span-full"><span>Ảnh thật theo màu (JSON)</span>
+                                            <textarea name="color_images" rows="4" placeholder='{"Đen":"https://.../anh-den.jpg","Trắng":"https://.../anh-trang.jpg"}'><?= $e($editProduct['color_images_json'] ?? '') ?></textarea>
+                                            <small class="product-field-hint">Nhập URL ảnh thật tương ứng từng màu. Chỉ khai báo màu đã có ảnh đúng sản phẩm; màu chưa khai báo sẽ không bị nhuộm màu giả.</small>
+                                        </label>
                                         <?php if (!empty($editProduct['image'])): ?>
                                             <div class="product-image-preview-wrap">
                                                 <img class="product-image-preview" src="<?= $e($editProduct['image']) ?>" alt="Ảnh hiện tại của <?= $e($editProduct['name']) ?>">
@@ -1032,6 +1036,16 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                         <div style="font-size:.83rem"><strong>Mã đơn:</strong> <span class="mono-id"><?= $e($selectedOrder['id']) ?></span></div>
                                         <div style="font-size:.83rem"><strong>Phương thức:</strong> <?= $e($selectedOrder['payment_method'] ?: '—') ?></div>
                                         <div style="font-size:.83rem"><strong>TT thanh toán:</strong> <span class="badge <?= $paymentBadgeClass($selectedOrder['payment_status']) ?>"><?= $e($selPayLabel) ?></span></div>
+                                        <form method="post" class="admin-inline" style="margin-top:8px">
+                                            <?= $formAction('payment_status_update') ?>
+                                            <input type="hidden" name="id" value="<?= $e($selectedOrder['id']) ?>">
+                                            <select name="payment_status" class="checkout-select" style="min-width:150px;padding:7px 10px">
+                                                <?php foreach ($paymentLabels as $value => $label): ?>
+                                                    <option value="<?= $e($value) ?>" <?= $selectedOrder['payment_status'] === $value ? 'selected' : '' ?>><?= $e($label) ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                            <button type="submit" class="btn-secondary btn-sm">Cập nhật thanh toán</button>
+                                        </form>
                                         <div style="font-size:.83rem"><strong>Vận chuyển:</strong> <?= $e($selectedOrder['shipping_method'] ?: '—') ?></div>
                                         <div style="font-size:.83rem"><strong>Mã giảm giá:</strong> <?= $e($selectedOrder['coupon_code'] ?: 'Không dùng') ?></div>
                                         <?php if ((float)($selectedOrder['refunded_amount'] ?? 0) > 0): ?>
