@@ -48,8 +48,8 @@ foreach (OrderWorkflow::orderStatuses() as $code => $meta) {
     $statusMap[$code] = [$meta['label'], $badgeToAuthClass[$meta['badge']] ?? 'auth-status-pending'];
 }
 $paymentLabels = [
-    'pending' => 'Chưa thanh toán',
-    'paid' => 'Đã thanh toán',
+    'pending' => 'Chờ xác nhận thanh toán',
+    'paid' => 'Thanh toán thành công',
     'refunded' => 'Đã hoàn tiền',
 ];
 $returnReasons = OrderWorkflow::returnReasons();

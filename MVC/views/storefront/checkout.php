@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/../../../includes/config.php';
 $pageTitle = "Thanh Toán Đơn Hàng — VAST STUDIO | Xác Nhận Mua Hàng Nhanh Chóng";
-$pageDesc = "Trang thanh toán đặt hàng thời trang VAST STUDIO. Hỗ trợ thanh toán khi nhận hàng (COD), chuyển khoản VietQR tự động, bảo mật tối đa và giao hàng toàn quốc.";
+$pageDesc = "Trang thanh toán đặt hàng thời trang VAST STUDIO. Hỗ trợ thanh toán khi nhận hàng (COD), chuyển khoản VietQR và xác nhận thanh toán thủ công từ admin.";
 $activeNav = "";
 include __DIR__ . '/../partials/header.php';
 ?>

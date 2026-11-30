@@ -106,16 +106,16 @@ $returnStatusMeta = OrderWorkflow::returnStatuses();
 $returnStatusLabels = array_map(static fn (array $meta): string => $meta['label'], $returnStatusMeta);
 
 $paymentLabels = [
-    'pending' => 'Chưa thanh toán',
-    'paid' => 'Đã thanh toán',
+    'pending' => 'Chờ xác nhận thanh toán',
+    'paid' => 'Thanh toán thành công',
     'refunded' => 'Đã hoàn tiền',
-    'Đã thanh toán' => 'Đã thanh toán',
-    'Chưa thanh toán' => 'Chưa thanh toán',
+    'Đã thanh toán' => 'Thanh toán thành công',
+    'Chưa thanh toán' => 'Chờ xác nhận thanh toán',
     'Đã hoàn tiền' => 'Đã hoàn tiền',
 ];
 $paymentBadgeClass = static function (?string $status): string {
     return match ($status) {
-        'paid', 'Đã thanh toán' => 'badge-success',
+        'paid', 'Đã thanh toán', 'Thanh toán thành công' => 'badge-success',
         'refunded', 'Đã hoàn tiền' => 'badge-danger',
         default => 'badge-warning',
     };
@@ -1058,6 +1058,34 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                                 <input type="hidden" name="return_tab" value="orders">
                                                 <button class="btn-secondary btn-xs" type="submit"><?= $icon('checkCircle', 14) ?> Test giả lập SePay nhận tiền</button>
                                             </form>
+                                        <?php endif; ?>
+                                        <?php if ($selectedOrder['payment_status'] === 'pending' && $selStatus !== OrderWorkflow::STATUS_CANCELLED): ?>
+                                            <form method="post" style="display:grid;gap:8px;margin-top:8px" onsubmit="return confirm('Xác nhận đã nhận đủ tiền cho đơn #<?= $e($selectedOrder['id']) ?>?')">
+                                                <?= $formAction('payment_confirm') ?>
+                                                <input type="hidden" name="id" value="<?= $e($selectedOrder['id']) ?>">
+                                                <label class="admin-field">
+                                                    <span>Ghi chú đối soát (tùy chọn)</span>
+                                                    <input name="note" maxlength="500" placeholder="VD: Đã kiểm tra giao dịch ngân hàng...">
+                                                </label>
+                                                <button class="btn-primary btn-sm" type="submit">
+                                                    <?= $icon('checkCircle', 15) ?>
+                                                    <span>Xác nhận đã thanh toán</span>
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
+                                        <?php if (!empty($selectedOrder['payment_history'])): ?>
+                                            <div style="margin-top:8px">
+                                                <strong style="font-size:.78rem">Lịch sử thanh toán</strong>
+                                                <?php foreach ($selectedOrder['payment_history'] as $paymentEvent): ?>
+                                                    <div style="font-size:.75rem;color:var(--text-secondary);margin-top:4px">
+                                                        <?= $e($paymentLabels[$paymentEvent['status']] ?? $paymentEvent['status']) ?>
+                                                        · <?= $e($formatDateTime($paymentEvent['created_at'])) ?>
+                                                        <?php if (!empty($paymentEvent['gateway_response'])): ?>
+                                                            · <?= $e($paymentEvent['gateway_response']) ?>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                <?php endforeach; ?>
+                                            </div>
                                         <?php endif; ?>
                                     </div>
 

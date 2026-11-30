@@ -198,6 +198,22 @@ class AdminController
                 $this->redirectUrl('admin.php?tab=orders&order=' . rawurlencode($id), 'Đã cập nhật trạng thái đơn #' . $id . ' thành "' . OrderWorkflow::statusLabel($targetStatus) . '".');
                 break;
 
+            case 'payment_confirm':
+                $id = trim((string)($_POST['id'] ?? ''));
+                if ($id === '') {
+                    throw new InvalidArgumentException('Không xác định được đơn hàng cần xác nhận thanh toán.');
+                }
+                $this->orderService->adminConfirmPayment(
+                    $id,
+                    $adminName,
+                    trim((string)($_POST['note'] ?? ''))
+                );
+                $this->redirectUrl(
+                    'admin.php?tab=orders&order=' . rawurlencode($id),
+                    'Đã xác nhận thanh toán cho đơn #' . $id . '.'
+                );
+                break;
+
             case 'order_cancel':
                 $id = trim((string)($_POST['id'] ?? ''));
                 $reason = trim((string)($_POST['reason'] ?? ''));

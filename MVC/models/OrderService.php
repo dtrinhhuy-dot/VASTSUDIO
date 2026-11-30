@@ -552,6 +552,17 @@ class OrderService
         $sepayStmt->execute(['code' => (string)$row['order_code']]);
         $sepayTransactions = $sepayStmt->fetchAll();
 
+        $paymentHistoryStmt = $this->db->prepare(
+            'SELECT h.status, h.gateway_response, h.created_at
+             FROM payment_status_history h
+             JOIN payments p ON p.id = h.payment_id
+             WHERE p.order_id = :oid
+             ORDER BY h.id DESC
+             LIMIT 10'
+        );
+        $paymentHistoryStmt->execute(['oid' => $numericId]);
+        $paymentHistory = $paymentHistoryStmt->fetchAll();
+
         $subtotal = (float)($row['subtotal'] ?? 0);
         if ($subtotal <= 0) {
             $subtotal = array_sum(array_map(static fn (array $i): float => $i['price'] * $i['quantity'], $items));
@@ -591,6 +602,7 @@ class OrderService
             'cancelled_at' => $row['cancelled_at'] ?? null,
             'items' => $items,
             'history' => $history,
+            'payment_history' => $paymentHistory,
             'cancel_requests' => $cancelRequests,
             'return_requests' => $returnRequests,
             'email_logs' => $emailLogs,
@@ -725,6 +737,76 @@ class OrderService
             $this->sendOrderStatusChangedEmail($detail, $current, $targetStatus, $historyId);
         }
         return $detail ?? [];
+    }
+
+    public function adminConfirmPayment(string $orderCode, string $adminName, string $note = ''): array
+    {
+        $note = trim($note);
+        if (mb_strlen($note) > 500) {
+            throw new InvalidArgumentException('Ghi chú thanh toán không được vượt quá 500 ký tự.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $order = $this->lockOrderByCode($orderCode);
+            if (!$order) {
+                throw new InvalidArgumentException('Không tìm thấy đơn hàng.');
+            }
+            if ($order['current_status'] === OrderWorkflow::STATUS_CANCELLED) {
+                throw new InvalidArgumentException('Không thể xác nhận thanh toán cho đơn đã hủy.');
+            }
+
+            $paymentStmt = $this->db->prepare(
+                'SELECT id, status FROM payments WHERE order_id = :order_id ORDER BY id DESC LIMIT 1 FOR UPDATE'
+            );
+            $paymentStmt->execute(['order_id' => (int)$order['id']]);
+            $payment = $paymentStmt->fetch();
+            if (!$payment) {
+                throw new InvalidArgumentException('Đơn hàng chưa có giao dịch thanh toán để xác nhận.');
+            }
+            if ($payment['status'] !== 'pending') {
+                throw new InvalidArgumentException('Chỉ có thể xác nhận giao dịch đang chờ thanh toán.');
+            }
+
+            $updated = $this->db->prepare(
+                "UPDATE payments SET status = 'paid' WHERE id = :id AND status = 'pending'"
+            );
+            $updated->execute(['id' => (int)$payment['id']]);
+            if ($updated->rowCount() !== 1) {
+                throw new InvalidArgumentException('Trạng thái giao dịch đã thay đổi. Vui lòng tải lại trang.');
+            }
+
+            $auditNote = 'Admin xác nhận đã nhận thanh toán: ' . trim($adminName);
+            if ($note !== '') {
+                $auditNote .= ' — ' . $note;
+            }
+            $this->db->prepare(
+                'INSERT INTO payment_status_history (payment_id, status, gateway_response)
+                 VALUES (:payment_id, :status, :details)'
+            )->execute([
+                'payment_id' => (int)$payment['id'],
+                'status' => 'paid',
+                'details' => $auditNote,
+            ]);
+
+            $this->createNotification(
+                (int)($order['user_id'] ?? 0) > 0 ? (int)$order['user_id'] : null,
+                'customer',
+                (int)$order['id'],
+                "Đã xác nhận thanh toán đơn #{$order['order_code']}",
+                'VAST STUDIO đã xác nhận khoản thanh toán cho đơn hàng của bạn.',
+                'auth.php'
+            );
+
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        return $this->getOrderFullDetail($orderCode) ?? [];
     }
 
     public function adminCancelOrder(string $orderCode, string $reason, ?int $adminId, string $adminName): array
@@ -1030,7 +1112,6 @@ class OrderService
                     $histPayStmt->execute(['pid' => (int)$pid]);
                 }
             }
-
             $customerName = (string)($order['customer_name'] ?: 'Khách hàng');
             $this->logStatusHistory(
                 (int)$order['id'],
