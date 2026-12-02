@@ -37,7 +37,7 @@ include __DIR__ . '/../partials/header.php';
                 <div class="checkout-step-divider" id="step-divider-success"></div>
                 <div class="checkout-step-item" id="step-indicator-success">
                     <div class="checkout-step-num">4</div>
-                    <div class="checkout-step-label">4. Hoàn tất</div>
+                    <div class="checkout-step-label" id="step-label-success">4. Xác nhận &amp; Theo dõi</div>
                 </div>
             </div>
 

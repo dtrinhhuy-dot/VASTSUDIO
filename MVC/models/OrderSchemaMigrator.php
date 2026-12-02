@@ -2,6 +2,11 @@
 
 class OrderSchemaMigrator
 {
+    public static function ensureSchema(PDO $db): array
+    {
+        return self::migrate($db);
+    }
+
     public static function migrate(PDO $db): array
     {
         $log = [];
@@ -66,6 +71,34 @@ class OrderSchemaMigrator
         self::addColumnIfMissing($db, 'orders', 'customer_confirmed_at', 'DATETIME NULL', $log);
         self::addColumnIfMissing($db, 'orders', 'cancelled_at', 'DATETIME NULL', $log);
         self::addColumnIfMissing($db, 'orders', 'refunded_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00', $log);
+        self::addColumnIfMissing($db, 'orders', 'cod_fee', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00', $log);
+        self::addColumnIfMissing($db, 'orders', 'cod_status', 'VARCHAR(30) NULL', $log);
+        self::addColumnIfMissing($db, 'orders', 'cod_collected_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00', $log);
+        self::addColumnIfMissing($db, 'orders', 'cod_carrier', 'VARCHAR(100) NULL', $log);
+        self::addColumnIfMissing($db, 'orders', 'cod_tracking_code', 'VARCHAR(100) NULL', $log);
+        self::addColumnIfMissing($db, 'orders', 'cod_note', 'VARCHAR(500) NULL', $log);
+        self::addColumnIfMissing($db, 'orders', 'cod_collected_at', 'DATETIME NULL', $log);
+
+        if ($legacyOrders) {
+            $db->exec(
+                "UPDATE orders o
+                 JOIN (
+                     SELECT p1.order_id, p1.status, pm.code AS method_code
+                     FROM payments p1
+                     JOIN payment_methods pm ON pm.id = p1.payment_method_id
+                     INNER JOIN (SELECT order_id, MAX(id) AS max_id FROM payments GROUP BY order_id) latest ON latest.max_id = p1.id
+                 ) lp ON lp.order_id = o.id
+                 SET o.cod_status = CASE
+                         WHEN lp.status = 'paid' THEN 'collected'
+                         WHEN o.current_status = 'cancelled' THEN 'cancelled'
+                         WHEN o.current_status IN ('shipping', 'delivered', 'awaiting_confirmation') THEN 'collecting'
+                         ELSE 'uncollected'
+                     END,
+                     o.cod_collected_amount = IF(lp.status = 'paid' AND o.cod_collected_amount = 0, o.total_amount, o.cod_collected_amount),
+                     o.cod_collected_at = IF(lp.status = 'paid' AND o.cod_collected_at IS NULL, COALESCE(o.customer_confirmed_at, o.delivered_at, o.updated_at), o.cod_collected_at)
+                 WHERE LOWER(lp.method_code) = 'cod' AND o.cod_status IS NULL"
+            );
+        }
 
         // 3. Extend order_items with immutable product snapshot columns
         self::addColumnIfMissing($db, 'order_items', 'product_name', 'VARCHAR(255) NULL', $log);

@@ -417,7 +417,8 @@ class AdminStoreModel
     public function getSettings(): array
     {
         require_once __DIR__ . '/OrderService.php';
-        return OrderService::readMergedSettings($this->db);
+        $raw = OrderService::readMergedSettings($this->db);
+        return array_merge($raw, OrderService::normalizeShippingCodSettings($raw));
     }
 
     public function saveSettings(array $settings): void
@@ -456,6 +457,7 @@ class AdminStoreModel
                 )->fetchColumn(),
                 'pending_payment_approvals' => (int)($paymentSummary['counts']['awaiting_approval'] ?? 0),
                 'pending_payments_online' => (int)(($paymentSummary['counts']['awaiting_approval'] ?? 0) + ($paymentSummary['counts']['awaiting_payment'] ?? 0)),
+                'pending_cod' => (int)($paymentSummary['counts']['cod_pending'] ?? 0),
                 'failed_emails' => (int)$this->db->query(
                     "SELECT COUNT(*) FROM email_logs WHERE status = 'failed'"
                 )->fetchColumn(),
@@ -766,6 +768,90 @@ class AdminStoreModel
         return ['counts' => $counts, 'amounts' => $amounts];
     }
 
+    public function getCodRecords(array $filters = []): array
+    {
+        if (!$this->legacySchema) {
+            return [];
+        }
+
+        $search = trim((string)($filters['search'] ?? ''));
+        $statusFilter = (string)($filters['status'] ?? 'all');
+
+        $sql = $this->legacyOrderSelect() . "
+            WHERE COALESCE((SELECT LOWER(pm.code)
+                            FROM payments p
+                            JOIN payment_methods pm ON pm.id = p.payment_method_id
+                            WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), 'cod') = 'cod'";
+        $params = [];
+        if ($search !== '') {
+            $sql .= " AND (o.order_code LIKE :cs_code
+                           OR COALESCE(NULLIF(o.customer_name, ''), u.full_name) LIKE :cs_name
+                           OR COALESCE(NULLIF(o.customer_phone, ''), u.phone) LIKE :cs_phone
+                           OR COALESCE(o.cod_tracking_code, '') LIKE :cs_track
+                           OR COALESCE(o.cod_carrier, '') LIKE :cs_carrier)";
+            $term = '%' . $search . '%';
+            $params = [
+                'cs_code' => $term,
+                'cs_name' => $term,
+                'cs_phone' => $term,
+                'cs_track' => $term,
+                'cs_carrier' => $term,
+            ];
+        }
+        $sql .= ' ORDER BY o.id DESC';
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        $rows = array_map(function (array $row): array {
+            $mapped = $this->mapOrder($row);
+            $mapped['resolved_cod_status'] = self::resolveCodStatus($mapped);
+            return $mapped;
+        }, $stmt->fetchAll());
+
+        if ($statusFilter !== 'all') {
+            $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['resolved_cod_status'] === $statusFilter));
+        }
+        return $rows;
+    }
+
+    public function getCodSummary(): array
+    {
+        $counts = ['all' => 0, 'uncollected' => 0, 'collecting' => 0, 'collected' => 0, 'failed' => 0, 'cancelled' => 0];
+        $amounts = ['uncollected_total' => 0.0, 'collecting_total' => 0.0, 'collected_total' => 0.0, 'cod_fee_total' => 0.0];
+        foreach ($this->getCodRecords() as $row) {
+            $st = $row['resolved_cod_status'];
+            $total = (float)($row['total'] ?? 0);
+            $counts['all'] += 1;
+            $counts[$st] = ($counts[$st] ?? 0) + 1;
+            $amounts['cod_fee_total'] += (float)($row['cod_fee'] ?? 0);
+            if ($st === 'uncollected') {
+                $amounts['uncollected_total'] += $total;
+            } elseif ($st === 'collecting') {
+                $amounts['collecting_total'] += $total;
+            } elseif ($st === 'collected') {
+                $amt = (float)($row['cod_collected_amount'] ?? 0);
+                $amounts['collected_total'] += $amt > 0 ? $amt : $total;
+            }
+        }
+        return ['counts' => $counts, 'amounts' => $amounts];
+    }
+
+    private static function resolveCodStatus(array $row): string
+    {
+        if (($row['payment_status'] ?? 'pending') === 'paid' || ($row['cod_status'] ?? '') === 'collected') {
+            return 'collected';
+        }
+        if (($row['order_status'] ?? '') === 'cancelled' || ($row['cod_status'] ?? '') === 'cancelled') {
+            return 'cancelled';
+        }
+        if (($row['cod_status'] ?? '') === 'failed') {
+            return 'failed';
+        }
+        if (($row['cod_status'] ?? '') === 'collecting' || in_array($row['order_status'] ?? '', ['shipping', 'delivered', 'awaiting_confirmation'], true)) {
+            return 'collecting';
+        }
+        return 'uncollected';
+    }
+
     private function hydrateOrdersPaymentData(array $orders): array
     {
         if (!$orders) {
@@ -846,8 +932,16 @@ class AdminStoreModel
                    COALESCE(NULLIF(o.customer_phone, ''), u.phone) AS customer_phone,
                    COALESCE(NULLIF(o.customer_email, ''), u.email) AS customer_email,
                    o.shipping_address,
+                   COALESCE(o.subtotal, 0) AS subtotal_raw,
                    COALESCE(NULLIF(o.subtotal, 0), o.total_amount) AS subtotal,
                    COALESCE(o.shipping_fee, 0) AS shipping_fee,
+                   COALESCE(o.cod_fee, 0) AS cod_fee,
+                   o.cod_status,
+                   COALESCE(o.cod_collected_amount, 0) AS cod_collected_amount,
+                   o.cod_carrier,
+                   o.cod_tracking_code,
+                   o.cod_note,
+                   o.cod_collected_at,
                    COALESCE(o.discount_amount, 0) AS discount,
                    COALESCE(o.refunded_amount, 0) AS refunded_amount,
                    o.coupon_code,

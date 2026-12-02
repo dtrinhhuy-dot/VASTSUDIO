@@ -6,3 +6,4 @@ uploads/returns/*
 uploads/bills/*
 !uploads/bills/.gitkeep
 node_modules/
+vendor/

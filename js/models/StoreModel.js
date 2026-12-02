@@ -712,6 +712,12 @@
         addressHcm: '72 Lê Thánh Tôn, P. Bến Nghé, Quận 1, TP.HCM',
         freeShippingThreshold: 500000,
         defaultShippingFee: 30000,
+        expressShippingFee: 50000,
+        codEnabled: true,
+        codFee: 0,
+        codFreeThreshold: 0,
+        codMaxAmount: 0,
+        codAllowInspection: true,
         bankName: 'Vietcombank - Chi nhánh Thăng Long, Hà Nội',
         bankAccount: '9988 7766 5500',
         bankOwner: 'CONG TY TNHH VAST STUDIO VIETNAM'
@@ -994,8 +1000,9 @@
         }
 
         addToCart(product, size, color, quantity = 1) {
-            const chosenSize = size || (product.sizes && product.sizes[0]) || 'M';
-            const chosenColor = color || (product.colors && product.colors[0]) || 'Tiêu chuẩn';
+            const chosenSize = String(size || '').trim();
+            const chosenColor = String(color || '').trim();
+            if (!product || !chosenSize || !chosenColor) return false;
             const stock = Math.max(0, Number(this.getVariantStock(product, chosenSize, chosenColor)) || 0);
             if (stock <= 0) return false;
 

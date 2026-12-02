@@ -1,20 +1,46 @@
 <?php
 
+$composerAutoload = dirname(__DIR__) . '/vendor/autoload.php';
+if (is_file($composerAutoload)) {
+    require_once $composerAutoload;
+}
+
 class Mailer
 {
     private PDO $db;
+    private array $dotEnv = [];
     private array $config;
 
     public function __construct(PDO $db)
     {
         $this->db = $db;
+        $this->dotEnv = $this->readDotEnv();
         $this->config = $this->loadConfig();
     }
 
     public function isConfigured(): bool
     {
-        return trim((string)($this->config['host'] ?? '')) !== ''
-            && trim((string)($this->config['from_email'] ?: $this->config['username'])) !== '';
+        $host = trim((string)($this->config['host'] ?? ''));
+        $username = trim((string)($this->config['username'] ?? ''));
+        $password = trim((string)($this->config['password'] ?? ''));
+        $from = trim((string)($this->config['from_email'] ?: $username));
+
+        if ($host === '' || $from === '') {
+            return false;
+        }
+        $placeholders = ['your-shop@gmail.com', 'your-google-app-password', 'example@gmail.com'];
+        if (in_array(strtolower($username), $placeholders, true) || in_array(strtolower($from), $placeholders, true)) {
+            return false;
+        }
+        if ($username !== '' && ($password === '' || in_array(strtolower($password), $placeholders, true))) {
+            return false;
+        }
+        return true;
+    }
+
+    public function isUsingPhpMailer(): bool
+    {
+        return class_exists(\PHPMailer\PHPMailer\PHPMailer::class);
     }
 
     public function getAdminNotificationEmail(): string
@@ -64,7 +90,7 @@ class Mailer
 
     public function getBaseUrl(): string
     {
-        $envUrl = trim((string)(getenv('APP_URL') ?: ''));
+        $envUrl = trim((string)(getenv('APP_URL') ?: ($this->dotEnv['APP_URL'] ?? '')));
         if ($envUrl !== '') {
             return rtrim($envUrl, '/');
         }
@@ -79,7 +105,7 @@ class Mailer
             }
             return $scheme . '://' . $_SERVER['HTTP_HOST'] . $dir;
         }
-        return 'http://localhost/vaststudio';
+        return 'http://localhost:3000';
     }
 
     public function sendTemplated(array $payload): array
@@ -130,6 +156,29 @@ class Mailer
             (string)($row['body_text'] ?? ''),
             $attempts
         );
+    }
+
+    public function refreshAndRetry(int $emailLogId, string $recipient, string $subject, string $bodyHtml, string $bodyText): array
+    {
+        $stmt = $this->db->prepare('SELECT * FROM email_logs WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $emailLogId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new InvalidArgumentException('Không tìm thấy bản ghi email cần gửi lại.');
+        }
+
+        $this->db->prepare(
+            'UPDATE email_logs SET recipient_email = :rec, subject = :sub, body_html = :html, body_text = :txt WHERE id = :id'
+        )->execute([
+            'rec' => $recipient,
+            'sub' => $subject,
+            'html' => $bodyHtml,
+            'txt' => $bodyText,
+            'id' => $emailLogId,
+        ]);
+
+        $attempts = ((int)($row['attempts'] ?? 1)) + 1;
+        return $this->attemptSendAndLog($emailLogId, $recipient, $subject, $bodyHtml, $bodyText, $attempts);
     }
 
     public static function wrapHtml(string $title, string $contentHtml, string $ctaUrl = '', string $ctaText = ''): string
@@ -206,9 +255,10 @@ class Mailer
 
     private function updateLog(int $logId, string $status, ?string $error, int $attempts): void
     {
-        $stmt = $this->db->prepare(
-            'UPDATE email_logs SET status = :status, error_message = :error, attempts = :attempts, last_attempt_at = NOW(), sent_at = NOW() WHERE id = :id'
-        );
+        $sql = $status === 'sent'
+            ? 'UPDATE email_logs SET status = :status, error_message = :error, attempts = :attempts, last_attempt_at = NOW(), sent_at = NOW() WHERE id = :id'
+            : 'UPDATE email_logs SET status = :status, error_message = :error, attempts = :attempts, last_attempt_at = NOW() WHERE id = :id';
+        $stmt = $this->db->prepare($sql);
         $stmt->execute([
             'status' => $status,
             'error' => $error,
@@ -226,6 +276,54 @@ class Mailer
         $password = (string)($this->config['password'] ?? '');
         $fromEmail = trim((string)($this->config['from_email'] ?: $username));
         $fromName = trim((string)($this->config['from_name'] ?: 'VAST STUDIO'));
+
+        if ($this->isUsingPhpMailer()) {
+            $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+            $mail->isSMTP();
+            $mail->Host = $host;
+            $mail->Port = $port;
+            $mail->Timeout = 12;
+            $mail->CharSet = 'UTF-8';
+            $mail->Encoding = 'base64';
+            $mail->SMTPAuth = ($username !== '');
+            $mail->Username = $username;
+            $mail->Password = $password;
+
+            if ($encryption === 'ssl' || $encryption === 'smtps') {
+                $mail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS;
+            } elseif ($encryption === 'tls' || $encryption === 'starttls') {
+                $mail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            } else {
+                $mail->SMTPSecure = '';
+                $mail->SMTPAutoTLS = false;
+            }
+
+            $mail->setFrom($fromEmail, $fromName);
+            $mail->addAddress($to);
+            $mail->isHTML(true);
+            $mail->Subject = $subject;
+            $mail->Body = $html;
+            $mail->AltBody = $text !== '' ? $text : strip_tags($html);
+            $mail->send();
+            return;
+        }
+
+        $this->sendViaRawSmtp($host, $port, $encryption, $username, $password, $fromEmail, $fromName, $to, $subject, $html, $text);
+    }
+
+    private function sendViaRawSmtp(
+        string $host,
+        int $port,
+        string $encryption,
+        string $username,
+        string $password,
+        string $fromEmail,
+        string $fromName,
+        string $to,
+        string $subject,
+        string $html,
+        string $text
+    ): void {
 
         $transport = $encryption === 'ssl' ? 'ssl://' . $host : 'tcp://' . $host;
         $socket = @stream_socket_client($transport . ':' . $port, $errno, $errstr, 8);
@@ -320,7 +418,7 @@ class Mailer
 
     private function loadConfig(): array
     {
-        $env = $this->readDotEnv();
+        $env = $this->dotEnv ?: $this->readDotEnv();
         $localFile = __DIR__ . '/smtp.local.php';
         $local = is_file($localFile) ? (array)require $localFile : [];
 

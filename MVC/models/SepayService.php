@@ -583,37 +583,67 @@ class SepayService
             }
 
             $matchStatus = ($transferAmount > $expectedAmount + 0.01) ? 'overpaid' : 'matched';
-            $matchNote = ($isSimulation ? '[Giả lập] ' : '') . "SePay đã ghi nhận {$this->money($transferAmount)} qua {$gateway} (Mã GD: {$refDisplay}) — Đang chờ Admin duyệt xác nhận.";
+            $matchNote = ($isSimulation ? '[Giả lập] ' : '') . "SePay đã xác minh thanh toán {$this->money($transferAmount)} qua {$gateway} (Mã GD: {$refDisplay}).";
 
             if ($payment) {
-                if (trim((string)($payment['transaction_code'] ?? '')) === '') {
-                    $this->db->prepare(
-                        'UPDATE payments SET transaction_code = :tcode, updated_at = NOW() WHERE id = :pid'
-                    )->execute([
-                        'tcode' => $refDisplay,
-                        'pid' => (int)$payment['id'],
-                    ]);
-                }
+                $paidPaymentId = (int)$payment['id'];
+                $this->db->prepare(
+                    "UPDATE payments SET status = 'paid', transaction_code = :tcode, updated_at = NOW() WHERE id = :pid"
+                )->execute([
+                    'tcode' => $refDisplay,
+                    'pid' => $paidPaymentId,
+                ]);
             } else {
                 $pmId = $this->resolveQrMethodId();
                 $this->db->prepare(
                     "INSERT INTO payments (order_id, payment_method_id, amount, status, transaction_code)
-                     VALUES (:oid, :pmid, :amt, 'pending', :tcode)"
+                     VALUES (:oid, :pmid, :amt, 'paid', :tcode)"
                 )->execute([
                     'oid' => $oid,
                     'pmid' => $pmId,
                     'amt' => $expectedAmount,
                     'tcode' => $refDisplay,
                 ]);
+                $paidPaymentId = (int)$this->db->lastInsertId();
+            }
+
+            $this->db->prepare(
+                "INSERT INTO payment_status_history (payment_id, status, gateway_response)
+                 VALUES (:pid, 'paid', :resp)"
+            )->execute([
+                'pid' => $paidPaymentId,
+                'resp' => mb_substr($matchNote, 0, 1000),
+            ]);
+
+            $this->db->prepare(
+                "UPDATE order_payment_proofs
+                 SET status = 'approved',
+                     admin_note = :note,
+                     reviewed_by = 'SePay Tự động',
+                     reviewed_at = NOW()
+                 WHERE order_id = :oid AND status = 'pending_review'"
+            )->execute([
+                'note' => mb_substr("Tự động duyệt khi SePay xác minh giao dịch {$refDisplay}.", 0, 490),
+                'oid' => $oid,
+            ]);
+
+            $newStatus = $currentStatus;
+            if ($currentStatus === OrderWorkflow::STATUS_PENDING) {
+                $newStatus = OrderWorkflow::STATUS_CONFIRMED;
+                $this->db->prepare(
+                    'UPDATE orders SET current_status = :status, confirmed_at = COALESCE(confirmed_at, NOW()) WHERE id = :oid'
+                )->execute([
+                    'status' => $newStatus,
+                    'oid' => $oid,
+                ]);
             }
 
             $this->updateTransactionMatch($txDbId, $oid, $orderCode, $matchStatus, $matchNote);
 
-            // Keep payment & order pending until Admin explicitly reviews and approves
             $this->logStatusHistory(
                 $oid,
                 $currentStatus,
-                $currentStatus,
+                $newStatus,
                 $matchNote,
                 'system',
                 null,
@@ -625,31 +655,31 @@ class SepayService
                 $custUid,
                 'customer',
                 $oid,
-                "SePay đã nhận CK đơn #{$orderCode}",
-                "SePay đã ghi nhận khoản chuyển " . $this->money($transferAmount) . ". Đơn hàng đang chờ Admin kiểm tra và duyệt xác nhận.",
+                "Thanh toán thành công đơn #{$orderCode}",
+                "SePay đã xác minh khoản thanh toán " . $this->money($transferAmount) . " (Mã GD: {$refDisplay}). Đơn hàng của bạn đã được xác nhận.",
                 'auth.php?detail_order=' . rawurlencode($orderCode)
             );
             $this->createNotification(
                 null,
                 'admin',
                 $oid,
-                "SePay nhận tiền đơn #{$orderCode} — Chờ duyệt",
+                "SePay đã thu {$this->money($transferAmount)} — Đơn #{$orderCode}",
                 $matchNote,
                 'admin.php?tab=orders&order=' . rawurlencode($orderCode)
             );
 
             $emailToSend = [
-                'type' => 'detected_admin',
                 'order_numeric_id' => $oid,
                 'order_code' => $orderCode,
                 'user_id' => $custUid,
                 'customer_name' => (string)($order['resolved_customer_name'] ?? $order['customer_name'] ?? 'Khách hàng'),
                 'customer_email' => (string)($order['resolved_customer_email'] ?? $order['customer_email'] ?? ''),
                 'amount' => $transferAmount,
+                'paid_at' => $txDate,
                 'gateway' => $gateway,
                 'ref' => $refDisplay,
                 'sepay_id' => $sepayId,
-                'status_label' => OrderWorkflow::statusLabel($currentStatus),
+                'status_label' => OrderWorkflow::statusLabel($newStatus),
             ];
 
             $this->db->commit();
@@ -660,18 +690,22 @@ class SepayService
             throw $exception;
         }
 
+        $emailResult = null;
         if ($emailToSend) {
-            $this->sendSepayDetectedAdminEmail($emailToSend);
+            $emailResult = $this->sendPaymentSuccessEmails($emailToSend);
         }
 
         return [
             'success' => true,
             'match_status' => $matchStatus ?? 'matched',
             'order_code' => $orderCode ?? '',
-            'payment_status' => 'pending',
-            'awaiting_admin_approval' => true,
+            'payment_status' => 'paid',
+            'order_status' => $newStatus ?? OrderWorkflow::STATUS_CONFIRMED,
+            'awaiting_admin_approval' => false,
             'sepay_id' => $sepayId,
-            'message' => $matchNote ?? 'SePay đã ghi nhận giao dịch — chờ Admin duyệt.',
+            'email_sent' => !empty($emailResult['customer']['sent']),
+            'email_status' => $emailResult['customer']['status'] ?? null,
+            'message' => $matchNote ?? 'SePay đã xác minh thanh toán thành công.',
         ];
     }
 
@@ -1016,28 +1050,6 @@ class SepayService
         ];
     }
 
-    private function sendSepayDetectedAdminEmail(array $info): void
-    {
-        $baseUrl = $this->mailer->getBaseUrl();
-        $orderCode = $info['order_code'];
-        $amountFmt = $this->money((float)$info['amount']);
-        $adminBody = "<p>SePay vừa ghi nhận giao dịch chuyển khoản khớp đơn hàng <strong>#{$orderCode}</strong>:</p>
-            <ul>
-                <li><strong>Số tiền nhận:</strong> {$amountFmt}</li>
-                <li><strong>Cổng ngân hàng:</strong> " . htmlspecialchars($info['gateway'], ENT_QUOTES, 'UTF-8') . "</li>
-                <li><strong>Mã giao dịch:</strong> <code>" . htmlspecialchars($info['ref'], ENT_QUOTES, 'UTF-8') . "</code></li>
-            </ul>
-            <p>Vui lòng vào Admin đối soát và bấm <strong>Duyệt xác nhận thanh toán</strong> để xác nhận đơn hàng.</p>";
-        $this->mailer->sendTemplated([
-            'order_id' => $info['order_numeric_id'],
-            'recipient_email' => $this->mailer->getAdminNotificationEmail(),
-            'subject' => "[VAST STUDIO] SePay ghi nhận {$amountFmt} — Chờ duyệt đơn #{$orderCode}",
-            'template_code' => 'sepay_detected_admin',
-            'idempotency_key' => 'sepay_det_admin_' . $orderCode . '_' . $info['sepay_id'],
-            'body_html' => Mailer::wrapHtml("SePay nhận tiền chờ duyệt #{$orderCode}", $adminBody, "{$baseUrl}/admin.php?tab=orders&order=" . rawurlencode($orderCode), 'Vào Admin duyệt thanh toán'),
-        ]);
-    }
-
     public function simulateWebhookForOrder(string $orderCode, ?float $overrideAmount = null): array
     {
         $stmt = $this->db->prepare('SELECT * FROM orders WHERE order_code = :code LIMIT 1');
@@ -1211,46 +1223,37 @@ class SepayService
         ]);
     }
 
-    private function sendPaymentSuccessEmails(array $info): void
+    private function sendPaymentSuccessEmails(array $info): array
     {
+        require_once __DIR__ . '/OrderService.php';
+        $orderService = new OrderService($this->db, $this->mailer);
         $baseUrl = $this->mailer->getBaseUrl();
         $orderCode = $info['order_code'];
         $amountFmt = $this->money((float)$info['amount']);
 
-        if ($info['customer_email'] !== '') {
-            $body = "<p>Xin chào <strong>" . htmlspecialchars($info['customer_name'], ENT_QUOTES, 'UTF-8') . "</strong>,</p>
-                <p>Hệ thống <strong>SePay</strong> đã ghi nhận thanh toán thành công cho đơn hàng <strong>#{$orderCode}</strong>:</p>
-                <ul>
-                    <li><strong>Số tiền đã nhận:</strong> <strong>{$amountFmt}</strong></li>
-                    <li><strong>Ngân hàng / Cổng:</strong> " . htmlspecialchars($info['gateway'], ENT_QUOTES, 'UTF-8') . "</li>
-                    <li><strong>Mã giao dịch:</strong> <code>" . htmlspecialchars($info['ref'], ENT_QUOTES, 'UTF-8') . "</code></li>
-                    <li><strong>Trạng thái đơn hiện tại:</strong> <strong>" . htmlspecialchars($info['status_label'], ENT_QUOTES, 'UTF-8') . "</strong></li>
-                </ul>";
-            $this->mailer->sendTemplated([
-                'user_id' => $info['user_id'],
-                'order_id' => $info['order_numeric_id'],
-                'recipient_email' => $info['customer_email'],
-                'subject' => "[VAST STUDIO] Thanh toán thành công đơn #{$orderCode}",
-                'template_code' => 'sepay_payment_confirmed',
-                'idempotency_key' => 'sepay_paid_cust_' . $orderCode . '_' . $info['sepay_id'],
-                'body_html' => Mailer::wrapHtml("Thanh toán thành công #{$orderCode}", $body, "{$baseUrl}/order-tracking.php?order=" . rawurlencode($orderCode), 'Xem tiến độ đơn hàng'),
-            ]);
-        }
+        $customerRes = $orderService->sendPaymentConfirmationEmail($orderCode, [
+            'gateway' => (string)($info['gateway'] ?? ''),
+            'transaction_code' => (string)($info['ref'] ?? ''),
+            'paid_at' => (string)($info['paid_at'] ?? ''),
+            'paid_amount' => isset($info['amount']) ? (float)$info['amount'] : null,
+        ]);
 
-        $adminBody = "<p>SePay Webhook vừa tự động khớp thanh toán đơn hàng <strong>#{$orderCode}</strong>:</p>
+        $adminBody = "<p>Hệ thống vừa xác nhận thanh toán đơn hàng <strong>#{$orderCode}</strong>:</p>
             <ul>
                 <li><strong>Số tiền nhận:</strong> {$amountFmt}</li>
                 <li><strong>Cổng ngân hàng:</strong> " . htmlspecialchars($info['gateway'], ENT_QUOTES, 'UTF-8') . "</li>
                 <li><strong>Mã giao dịch:</strong> " . htmlspecialchars($info['ref'], ENT_QUOTES, 'UTF-8') . "</li>
             </ul>";
-        $this->mailer->sendTemplated([
+        $adminRes = $this->mailer->sendTemplated([
             'order_id' => $info['order_numeric_id'],
             'recipient_email' => $this->mailer->getAdminNotificationEmail(),
-            'subject' => "[VAST STUDIO] SePay đã thu {$amountFmt} — Đơn #{$orderCode}",
+            'subject' => "[VAST STUDIO] Đã thu {$amountFmt} — Đơn #{$orderCode}",
             'template_code' => 'sepay_payment_admin',
             'idempotency_key' => 'sepay_paid_admin_' . $orderCode . '_' . $info['sepay_id'],
-            'body_html' => Mailer::wrapHtml("SePay xác nhận thanh toán #{$orderCode}", $adminBody, "{$baseUrl}/admin.php?tab=orders&order=" . rawurlencode($orderCode), 'Mở đơn hàng trong Admin'),
+            'body_html' => Mailer::wrapHtml("Xác nhận thanh toán #{$orderCode}", $adminBody, "{$baseUrl}/admin.php?tab=orders&order=" . rawurlencode($orderCode), 'Mở đơn hàng trong Admin'),
         ]);
+
+        return ['customer' => $customerRes, 'admin' => $adminRes];
     }
 
     private function loadStoreSettings(): array
