@@ -3051,6 +3051,106 @@ body.store-body {
     box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.2);
 }
 
+.timeline-steps-track--5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.timeline-steps-track--5::before {
+    left: 10%;
+    right: 10%;
+}
+
+.timeline-step-item.waiting .step-circle {
+    background: rgba(217, 119, 6, 0.16);
+    border-color: var(--store-gold);
+    color: var(--store-gold);
+    box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.18);
+}
+
+.checkout-live-stepper-wrap {
+    margin: 18px auto 22px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle);
+    padding: 18px 14px;
+    text-align: center;
+}
+
+.checkout-live-stepper-wrap .timeline-steps-track--5 .step-label {
+    font-size: 0.78rem;
+}
+
+.checkout-live-stepper-wrap .timeline-steps-track--5 .step-time {
+    font-size: 0.7rem;
+}
+
+.mini-shopee-stepper {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+    margin: 10px 0 12px;
+    padding: 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+}
+
+.mini-shopee-step {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.mini-shopee-dot {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--border-color);
+    background: var(--bg-surface);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.68rem;
+}
+
+.mini-shopee-step.is-done {
+    color: var(--store-emerald);
+}
+
+.mini-shopee-step.is-done .mini-shopee-dot {
+    border-color: var(--store-emerald);
+    background: var(--store-emerald);
+    color: #fff;
+}
+
+.mini-shopee-step.is-waiting {
+    color: var(--store-gold);
+    font-weight: 700;
+}
+
+.mini-shopee-step.is-waiting .mini-shopee-dot {
+    border-color: var(--store-gold);
+    background: rgba(217, 119, 6, 0.16);
+    color: var(--store-gold);
+}
+
+@media (max-width: 768px) {
+    .timeline-steps-track--5,
+    .mini-shopee-stepper {
+        grid-template-columns: 1fr;
+        text-align: left;
+    }
+    .mini-shopee-step {
+        flex-direction: row;
+        gap: 8px;
+    }
+}
+
 .step-label {
     font-size: 0.85rem;
     font-weight: 700;

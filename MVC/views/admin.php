@@ -146,6 +146,7 @@ $navSections = [
     'Khách hàng & Bán hàng' => [
         'customers' => ['label' => 'Khách hàng', 'icon' => 'customers', 'badge' => null],
         'coupons' => ['label' => 'Khuyến mãi', 'icon' => 'coupons', 'badge' => null],
+        'cod' => ['label' => 'Ship COD', 'icon' => 'truck', 'badge' => ($stats['pending_cod'] ?? 0) > 0 ? (string)$stats['pending_cod'] : null],
         'sepay' => ['label' => 'Giao dịch SePay', 'icon' => 'checkCircle', 'badge' => ($stats['pending_payments_online'] ?? 0) > 0 ? (string)$stats['pending_payments_online'] : null],
     ],
     'Hệ thống' => [
@@ -177,6 +178,7 @@ $hasProductFilters = $productFilters['search'] !== ''
     || $productFilters['sort'] !== 'newest';
 $hasOrderFilters = $orderFilters['search'] !== '' || $orderFilters['status'] !== 'all';
 $hasPaymentFilters = ($paymentFilters['search'] ?? '') !== '' || ($paymentFilters['status'] ?? 'all') !== 'all';
+$hasCodFilters = ($codFilters['search'] ?? '') !== '' || ($codFilters['status'] ?? 'all') !== 'all';
 $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tier'] !== 'all';
 ?>
 <!DOCTYPE html>
@@ -185,7 +187,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= $e($pageTitle) ?> — VAST STUDIO</title>
-    <link rel="stylesheet" href="css/styles.css?v=202611301530">
+    <link rel="stylesheet" href="css/styles.css?v=202612021330">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='68' font-size='60' font-family='sans-serif' font-weight='900' fill='%23fff' text-anchor='middle'>V</text></svg>">
     <style>
         .nav-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
@@ -293,6 +295,15 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
         .admin-alert--info{background:var(--status-info-bg);color:var(--status-info-text);border-color:color-mix(in srgb,var(--status-info-text) 28%,transparent)}
         .order-workflow-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:20px}
         .order-workflow-box{padding:14px 16px;border:1px solid var(--border-color);border-radius:var(--radius-md);background:var(--bg-subtle);display:grid;gap:6px;align-content:start}
+        .admin-shopee-stepper{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:18px;padding:14px;border:1px solid var(--border-color);border-radius:var(--radius-md);background:var(--bg-subtle)}
+        .admin-shopee-step{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:var(--radius-sm);border:1px solid transparent;font-size:.76rem;color:var(--text-muted)}
+        .admin-shopee-step.is-done{color:var(--status-success-text);background:color-mix(in srgb,var(--status-success-bg) 55%,transparent)}
+        .admin-shopee-step.is-current{color:var(--text-primary);background:var(--bg-surface);border-color:var(--brand-gold);font-weight:600}
+        .admin-shopee-dot{width:22px;height:22px;border-radius:50%;border:2px solid var(--border-color);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:.72rem;flex-shrink:0}
+        .admin-shopee-step.is-done .admin-shopee-dot{background:var(--status-success-text);border-color:var(--status-success-text);color:#fff}
+        .admin-shopee-step.is-current .admin-shopee-dot{border-color:var(--brand-gold);color:var(--brand-gold)}
+        @media(max-width:1080px){.admin-shopee-stepper{grid-template-columns:repeat(3,minmax(0,1fr))}}
+        @media(max-width:640px){.admin-shopee-stepper{grid-template-columns:1fr}}
         .order-timeline{display:grid;gap:10px;padding-left:16px;border-left:2px solid var(--border-color);margin-top:10px}
         .order-timeline-item{position:relative;display:grid;gap:2px}
         .order-timeline-dot{position:absolute;left:-21px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--brand-gold)}
@@ -837,8 +848,8 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                             <small class="product-field-hint">Dùng đường dẫn ảnh trực tiếp (HTTPS).</small>
                                         </label>
                                         <label class="admin-field form-span-full"><span>Ảnh thật theo màu (JSON)</span>
-                                            <textarea name="color_images" rows="4" placeholder='{"Đen":"https://.../anh-den.jpg","Trắng":"https://.../anh-trang.jpg"}'><?= $e($editProduct['color_images_json'] ?? '') ?></textarea>
-                                            <small class="product-field-hint">Nhập URL ảnh thật tương ứng từng màu. Chỉ khai báo màu đã có ảnh đúng sản phẩm; màu chưa khai báo sẽ không bị nhuộm màu giả.</small>
+                                            <textarea name="color_images" rows="3" placeholder='{"Đen":"https://.../anh-den.jpg","Trắng":"https://.../anh-trang.jpg"}'><?= $e($editProduct['color_images_json'] ?? '') ?></textarea>
+                                            <small class="product-field-hint">Nhập URL ảnh thật tương ứng từng màu (tùy chọn).</small>
                                         </label>
                                         <?php if (!empty($editProduct['image'])): ?>
                                             <div class="product-image-preview-wrap">
@@ -1040,22 +1051,42 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                 </a>
                             </div>
                             <div class="card-body">
+                                <?php if ($selStatus !== 'cancelled'):
+                                    $adminStepOrder = ['pending' => 1, 'cancel_requested' => 1, 'confirmed' => 2, 'processing' => 3, 'shipping' => 4, 'delivered' => 5, 'awaiting_confirmation' => 5, 'completed' => 6, 'return_requested' => 5, 'return_awaiting_shipment' => 5, 'return_received' => 5, 'return_completed' => 6];
+                                    $adminCurIdx = $adminStepOrder[$selStatus] ?? 1;
+                                    $adminSteps = [
+                                        1 => ['title' => 'Chờ xác nhận', 'time' => $formatDateTime($selectedOrder['created_at'])],
+                                        2 => ['title' => 'Đã xác nhận', 'time' => !empty($selectedOrder['confirmed_at']) ? $formatDateTime($selectedOrder['confirmed_at']) : 'Bước duyệt đơn'],
+                                        3 => ['title' => 'Đang xử lý / đóng gói', 'time' => !empty($selectedOrder['processing_at']) ? $formatDateTime($selectedOrder['processing_at']) : 'Chuẩn bị hàng'],
+                                        4 => ['title' => 'Đang giao hàng', 'time' => !empty($selectedOrder['shipped_at']) ? $formatDateTime($selectedOrder['shipped_at']) : 'Bàn giao ĐVVC'],
+                                        5 => ['title' => 'Giao thành công', 'time' => !empty($selectedOrder['delivered_at']) ? $formatDateTime($selectedOrder['delivered_at']) : 'Chờ giao xong'],
+                                        6 => ['title' => 'Khách nhận Hoàn tất', 'time' => !empty($selectedOrder['customer_confirmed_at']) ? $formatDateTime($selectedOrder['customer_confirmed_at']) : 'Khách tự xác nhận'],
+                                    ];
+                                ?>
+                                    <div class="admin-shopee-stepper" aria-label="Quy trình xác nhận từng bước">
+                                        <?php foreach ($adminSteps as $stIdx => $stData):
+                                            $doneCls = ($stIdx < $adminCurIdx || ($adminCurIdx === 6 && $stIdx === 6)) ? 'is-done' : ($stIdx === $adminCurIdx ? 'is-current' : '');
+                                        ?>
+                                            <div class="admin-shopee-step <?= $doneCls ?>">
+                                                <span class="admin-shopee-dot"><?= str_contains($doneCls, 'is-done') ? '✓' : $e($stIdx) ?></span>
+                                                <div style="min-width:0">
+                                                    <div><?= $e($stData['title']) ?></div>
+                                                    <div style="font-size:.69rem;color:var(--text-muted);margin-top:2px"><?= $e($stData['time']) ?></div>
+                                                </div>
+                                            </div>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php endif; ?>
                                 <div class="order-workflow-grid">
                                     <div class="order-workflow-box">
                                         <span class="order-detail-cell-label">Thông tin đơn hàng &amp; thanh toán</span>
                                         <div style="font-size:.83rem"><strong>Mã đơn:</strong> <span class="mono-id"><?= $e($selectedOrder['id']) ?></span></div>
                                         <div style="font-size:.83rem"><strong>Phương thức:</strong> <?= $e($selectedOrder['payment_method'] ?: '—') ?></div>
-                                        <div style="font-size:.83rem"><strong>TT thanh toán:</strong> <span class="badge <?= $paymentBadgeClass($selectedOrder['payment_status']) ?>"><?= $e($selPayLabel) ?></span></div>
-                                        <form method="post" class="admin-inline" style="margin-top:8px">
-                                            <?= $formAction('payment_status_update') ?>
-                                            <input type="hidden" name="id" value="<?= $e($selectedOrder['id']) ?>">
-                                            <select name="payment_status" class="checkout-select" style="min-width:150px;padding:7px 10px">
-                                                <?php foreach ($paymentLabels as $value => $label): ?>
-                                                    <option value="<?= $e($value) ?>" <?= $selectedOrder['payment_status'] === $value ? 'selected' : '' ?>><?= $e($label) ?></option>
-                                                <?php endforeach; ?>
-                                            </select>
-                                            <button type="submit" class="btn-secondary btn-sm">Cập nhật thanh toán</button>
-                                        </form>
+                                        <div style="font-size:.83rem"><strong>TT thanh toán:</strong> <span class="badge <?= $e($selPayBadge) ?>"><?= $e($selPayLabel) ?></span></div>
+                                        <div style="font-size:.78rem"><a href="admin.php?tab=payments&amp;pay_search=<?= rawurlencode($selectedOrder['id']) ?>" style="text-decoration:underline;font-weight:600">Mở trong mục Quản lý Thanh toán →</a></div>
+                                        <?php if (!empty($selectedOrder['payment_transaction_code'])): ?>
+                                            <div style="font-size:.83rem"><strong>Mã GD SePay / NH:</strong> <span class="mono-id"><?= $e($selectedOrder['payment_transaction_code']) ?></span></div>
+                                        <?php endif; ?>
                                         <div style="font-size:.83rem"><strong>Vận chuyển:</strong> <?= $e($selectedOrder['shipping_method'] ?: '—') ?></div>
                                         <div style="font-size:.83rem"><strong>Mã giảm giá:</strong> <?= $e($selectedOrder['coupon_code'] ?: 'Không dùng') ?></div>
                                         <?php if ((float)($selectedOrder['refunded_amount'] ?? 0) > 0): ?>
@@ -1098,6 +1129,37 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                             </div>
                                         <?php endif; ?>
                                     </div>
+
+                                    <?php if (stripos((string)($selectedOrder['payment_method'] ?? ''), 'cod') !== false):
+                                        $selCodStatus = (string)($selectedOrder['cod_status'] ?? 'uncollected');
+                                        $selCodMeta = OrderWorkflow::codStatusMeta($selCodStatus);
+                                    ?>
+                                        <div class="order-workflow-box">
+                                            <span class="order-detail-cell-label">Đối soát Ship COD</span>
+                                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                                                <span class="badge <?= $e($selCodMeta['badge']) ?>"><?= $e($selCodMeta['label']) ?></span>
+                                                <a href="admin.php?tab=cod&amp;cod_search=<?= rawurlencode($selectedOrder['id']) ?>" style="font-size:.78rem;text-decoration:underline;font-weight:600">Mở trong mục Ship COD →</a>
+                                            </div>
+                                            <div style="font-size:.82rem"><strong>Đơn vị VC:</strong> <?= $e($selectedOrder['cod_carrier'] ?: 'Chưa gán') ?> · <strong>Mã vận đơn:</strong> <span class="mono-id"><?= $e($selectedOrder['cod_tracking_code'] ?: '—') ?></span></div>
+                                            <div style="font-size:.82rem"><strong>Phí thu hộ COD:</strong> <?= (float)($selectedOrder['cod_fee'] ?? 0) > 0 ? $money($selectedOrder['cod_fee']) : 'Miễn phí' ?> · <strong>Shipper cần thu:</strong> <?= $money($selectedOrder['total']) ?></div>
+                                            <?php if ((float)($selectedOrder['cod_collected_amount'] ?? 0) > 0): ?>
+                                                <div style="font-size:.82rem;color:var(--status-success-text)"><strong>Đã thu:</strong> <?= $money($selectedOrder['cod_collected_amount']) ?><?= !empty($selectedOrder['cod_collected_at']) ? ' · ' . $e($formatDateTime($selectedOrder['cod_collected_at'])) : '' ?></div>
+                                            <?php endif; ?>
+                                            <?php if (!empty($selectedOrder['cod_note'])): ?>
+                                                <div style="font-size:.78rem;color:var(--text-secondary)">Ghi chú COD: <?= $e($selectedOrder['cod_note']) ?></div>
+                                            <?php endif; ?>
+                                            <?php if ($selStatus !== OrderWorkflow::STATUS_CANCELLED && ($selectedOrder['payment_status'] ?? 'pending') !== 'paid'): ?>
+                                                <div class="admin-actions" style="margin-top:6px">
+                                                    <form method="post" onsubmit="return confirm('Xác nhận đã thu đủ tiền COD <?= $e($money($selectedOrder['total'])) ?> cho đơn #<?= $e($selectedOrder['id']) ?>?')">
+                                                        <?= $formAction('admin_cod_confirm_collected') ?>
+                                                        <input type="hidden" name="order_code" value="<?= $e($selectedOrder['id']) ?>">
+                                                        <input type="hidden" name="return_tab" value="orders">
+                                                        <button class="btn-success-sm" type="submit"><?= $icon('checkCircle', 14) ?> Xác nhận đã thu tiền COD</button>
+                                                    </form>
+                                                </div>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php endif; ?>
 
                                     <div class="order-workflow-box">
                                         <span class="order-detail-cell-label">Thông tin khách hàng</span>
@@ -1380,6 +1442,102 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                     </div>
 
                                     <div>
+                                        <?php
+                                        $logsByTemplate = [];
+                                        foreach ($selectedOrder['email_logs'] ?? [] as $row) {
+                                            $tpl = (string)($row['template_code'] ?? '');
+                                            if ($tpl !== '') {
+                                                $logsByTemplate[$tpl][] = $row;
+                                            }
+                                        }
+                                        $emailChannels = [
+                                            [
+                                                'title' => 'Email xác nhận đơn hàng',
+                                                'template' => 'order_confirmed_customer',
+                                                'action' => 'resend_order_confirmed_email',
+                                                'eligible' => !in_array($selStatus, [OrderWorkflow::STATUS_PENDING, OrderWorkflow::STATUS_CANCELLED], true),
+                                                'disabled_hint' => 'Khả dụng sau khi đơn hàng được chuyển sang Đã xác nhận.',
+                                            ],
+                                            [
+                                                'title' => 'Email xác nhận thanh toán',
+                                                'template' => 'sepay_payment_confirmed',
+                                                'action' => 'resend_payment_confirmation_email',
+                                                'eligible' => ($selectedOrder['payment_status'] ?? 'pending') === 'paid',
+                                                'disabled_hint' => 'Khả dụng khi đơn hàng ở trạng thái Đã thanh toán.',
+                                            ],
+                                        ];
+                                        ?>
+                                        <h3 style="font-size:.9rem;font-weight:700;margin-bottom:8px;font-family:var(--font-heading)">THÔNG BÁO EMAIL</h3>
+                                        <div style="display:grid;gap:10px;margin-bottom:16px">
+                                            <?php foreach ($emailChannels as $ch):
+                                                $chLogs = $logsByTemplate[$ch['template']] ?? [];
+                                                $latest = $chLogs[0] ?? null;
+                                                $recEmail = trim((string)($latest['recipient_email'] ?? $selectedOrder['customer_email'] ?? ''));
+                                                $st = (string)($latest['status'] ?? 'not_sent');
+                                                $stLabel = match ($st) {
+                                                    'sent' => 'Đã gửi',
+                                                    'failed' => 'Thất bại',
+                                                    'pending' => 'Đang chờ',
+                                                    default => 'Chưa gửi',
+                                                };
+                                                $stBadge = match ($st) {
+                                                    'sent' => 'badge-success',
+                                                    'failed' => 'badge-danger',
+                                                    'pending' => 'badge-warning',
+                                                    default => 'badge-neutral',
+                                                };
+                                                $sentAtStr = $latest ? ($latest['sent_at'] ?: ($latest['last_attempt_at'] ?? '')) : '';
+                                                $canResend = $ch['eligible'] && $recEmail !== '';
+                                            ?>
+                                                <div style="border:1px solid var(--border-color);border-radius:var(--radius-md);padding:12px 14px;background:var(--bg-subtle);display:grid;gap:8px">
+                                                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                                                        <strong style="font-size:.82rem;color:var(--text-primary)"><?= $e($ch['title']) ?></strong>
+                                                        <span class="badge <?= $stBadge ?>"><?= $e($stLabel) ?></span>
+                                                    </div>
+                                                    <div style="font-size:.8rem">
+                                                        <strong>Email người nhận:</strong>
+                                                        <span><?= $e($recEmail !== '' ? $recEmail : 'Chưa có email khách hàng') ?></span>
+                                                    </div>
+                                                    <div style="font-size:.77rem;color:var(--text-secondary)">
+                                                        <strong>Thời gian gửi:</strong>
+                                                        <span><?= $sentAtStr !== '' ? $e($formatDateTime($sentAtStr)) : 'Chưa gửi' ?></span>
+                                                        <?php if ($latest): ?>
+                                                            · Số lần thử: <strong><?= $e((string)($latest['attempts'] ?? 1)) ?></strong>
+                                                            <?php if (count($chLogs) > 1): ?>
+                                                                · Tổng lượt: <strong><?= $e((string)count($chLogs)) ?></strong>
+                                                            <?php endif; ?>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                    <?php if (!empty($latest['error_message'])): ?>
+                                                        <div style="font-size:.75rem;color:var(--status-danger-text);background:rgba(220,38,38,.08);border:1px solid rgba(220,38,38,.25);padding:7px 10px;border-radius:var(--radius-sm)">
+                                                            <strong>Lỗi gửi email:</strong> <?= $e($latest['error_message']) ?>
+                                                        </div>
+                                                    <?php endif; ?>
+                                                    <?php if (!empty($latest['body_html'])): ?>
+                                                        <details style="margin-top:2px">
+                                                            <summary style="cursor:pointer;font-size:.77rem;font-weight:600;color:var(--brand-gold)">Xem nội dung mẫu email đã gửi</summary>
+                                                            <div style="margin-top:8px;border:1px solid var(--border-color);border-radius:var(--radius-sm);overflow:hidden;background:#ffffff">
+                                                                <iframe sandbox="" srcdoc="<?= $e($latest['body_html']) ?>" title="Xem trước <?= $e($ch['title']) ?> #<?= $e($selectedOrder['id']) ?>" style="width:100%;height:320px;border:0;display:block;background:#ffffff"></iframe>
+                                                            </div>
+                                                        </details>
+                                                    <?php endif; ?>
+                                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed var(--border-color)">
+                                                        <form method="post" style="margin:0">
+                                                            <?= $formAction($ch['action']) ?>
+                                                            <input type="hidden" name="order_code" value="<?= $e($selectedOrder['id']) ?>">
+                                                            <button class="btn-primary btn-xs" type="submit" <?= $canResend ? '' : 'disabled' ?>>
+                                                                <?= $icon('mail', 14) ?>
+                                                                <span>GỬI LẠI EMAIL XÁC NHẬN</span>
+                                                            </button>
+                                                        </form>
+                                                        <span class="admin-muted" style="font-size:.73rem">
+                                                            <?= $e($canResend ? 'Gửi lại không thay đổi trạng thái đơn hàng hoặc thanh toán.' : $ch['disabled_hint']) ?>
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+
                                         <h3 style="font-size:.9rem;font-weight:700;margin-bottom:8px;font-family:var(--font-heading)">Nhật ký Email &amp; Đổi trả liên quan</h3>
                                         <?php if (!empty($selectedOrder['return_requests'])): ?>
                                             <div style="display:grid;gap:8px;margin-bottom:12px">
@@ -1738,10 +1896,262 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                                                     </form>
                                                                 </details>
                                                             <?php else: ?>
-                                                                <a class="btn-secondary btn-xs" href="admin.php?tab=orders&amp;order=<?= rawurlencode($rec['id']) ?>">
-                                                                    <?= $icon('eye', 14) ?>
-                                                                    <span>Chi tiết</span>
-                                                                </a>
+                                                                <div class="admin-actions" style="justify-content:flex-end">
+                                                                    <?php if (($recStage['code'] ?? '') === 'cod_pending' && ($rec['order_status'] ?? '') !== 'cancelled'): ?>
+                                                                        <form method="post" onsubmit="return confirm('Xác nhận đã thu đủ tiền COD <?= $e($money($rec['total'])) ?> cho đơn #<?= $e($rec['id']) ?>?')">
+                                                                            <?= $formAction('admin_cod_confirm_collected') ?>
+                                                                            <input type="hidden" name="order_code" value="<?= $e($rec['id']) ?>">
+                                                                            <input type="hidden" name="return_tab" value="payments">
+                                                                            <button class="btn-success-sm" type="submit">Xác nhận thu COD</button>
+                                                                        </form>
+                                                                    <?php endif; ?>
+                                                                    <a class="btn-secondary btn-xs" href="admin.php?tab=orders&amp;order=<?= rawurlencode($rec['id']) ?>">
+                                                                        <?= $icon('eye', 14) ?>
+                                                                        <span>Chi tiết</span>
+                                                                    </a>
+                                                                </div>
+                                                            <?php endif; ?>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    </section>
+
+                <?php elseif ($tab === 'cod'):
+                    $codCounts = $codSummary['counts'] ?? [];
+                    $codAmounts = $codSummary['amounts'] ?? [];
+                    $curCodStatus = (string)($codFilters['status'] ?? 'all');
+                    $codStatusesMeta = OrderWorkflow::codStatuses();
+                ?>
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <span class="stat-label">Đơn COD chưa giao / chờ xuất</span>
+                            <span class="stat-value"><?= $e($codCounts['uncollected'] ?? 0) ?></span>
+                            <span class="stat-meta">Giá trị thu hộ: <?= $money($codAmounts['uncollected_total'] ?? 0) ?></span>
+                        </div>
+                        <div class="stat-card">
+                            <span class="stat-label">Shipper đang thu hộ</span>
+                            <span class="stat-value" style="color:var(--status-warning-text)"><?= $e($codCounts['collecting'] ?? 0) ?></span>
+                            <span class="stat-meta">Cần đối soát: <?= $money($codAmounts['collecting_total'] ?? 0) ?></span>
+                        </div>
+                        <div class="stat-card">
+                            <span class="stat-label">Đã thu tiền COD</span>
+                            <span class="stat-value" style="color:var(--status-success-text)"><?= $e($codCounts['collected'] ?? 0) ?></span>
+                            <span class="stat-meta">Tổng đã thu: <?= $money($codAmounts['collected_total'] ?? 0) ?></span>
+                        </div>
+                        <div class="stat-card">
+                            <span class="stat-label">Trạng thái dịch vụ Ship COD</span>
+                            <span class="stat-value" style="font-size:1.1rem">
+                                <span class="badge <?= !empty($settings['codEnabled']) ? 'badge-success' : 'badge-danger' ?>">
+                                    <?= !empty($settings['codEnabled']) ? 'ĐANG BẬT' : 'ĐANG TẮT' ?>
+                                </span>
+                            </span>
+                            <span class="stat-meta">
+                                Phí COD: <?= (float)($settings['codFee'] ?? 0) > 0 ? $money($settings['codFee']) : 'Miễn phí' ?>
+                                · <?= !empty($settings['codAllowInspection']) ? 'Cho đồng kiểm' : 'Không đồng kiểm' ?>
+                            </span>
+                        </div>
+                    </div>
+
+                    <details class="panel-disclosure" <?= empty($settings['codEnabled']) ? 'open' : '' ?>>
+                        <summary>
+                            <span>Cấu hình Ship COD &amp; Phí vận chuyển (đồng bộ SQL &amp; Checkout)</span>
+                            <span class="admin-muted" style="font-size:.82rem">
+                                Tiêu chuẩn: <?= $money($settings['defaultShippingFee'] ?? 30000) ?> · Hỏa tốc: <?= $money($settings['expressShippingFee'] ?? 50000) ?> · Phí COD: <?= (float)($settings['codFee'] ?? 0) > 0 ? $money($settings['codFee']) : '0 ₫' ?>
+                            </span>
+                        </summary>
+                        <div class="panel-disclosure-body">
+                            <form method="post" class="admin-stack">
+                                <?= $formAction('cod_settings_save') ?>
+                                <div class="form-row-2">
+                                    <label class="admin-field" style="display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--border-color);border-radius:var(--radius-md);background:var(--bg-subtle);cursor:pointer">
+                                        <input type="checkbox" name="codEnabled" value="1" <?= !empty($settings['codEnabled']) ? 'checked' : '' ?> style="width:18px;height:18px;min-height:unset">
+                                        <span><strong>Bật thanh toán Ship COD</strong> ngoài trang Checkout</span>
+                                    </label>
+                                    <label class="admin-field" style="display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--border-color);border-radius:var(--radius-md);background:var(--bg-subtle);cursor:pointer">
+                                        <input type="checkbox" name="codAllowInspection" value="1" <?= !empty($settings['codAllowInspection']) ? 'checked' : '' ?> style="width:18px;height:18px;min-height:unset">
+                                        <span><strong>Cho phép đồng kiểm hàng</strong> trước khi trả tiền shipper</span>
+                                    </label>
+                                </div>
+                                <div class="form-row-2">
+                                    <label class="admin-field">
+                                        <span>Phí thu hộ COD mặc định (₫) — 0 để miễn phí</span>
+                                        <input type="number" min="0" step="1000" name="codFee" value="<?= $e($settings['codFee'] ?? 0) ?>">
+                                    </label>
+                                    <label class="admin-field">
+                                        <span>Miễn phí thu hộ COD cho đơn từ (₫) — 0 nếu không áp dụng</span>
+                                        <input type="number" min="0" step="10000" name="codFreeThreshold" value="<?= $e($settings['codFreeThreshold'] ?? 0) ?>">
+                                    </label>
+                                </div>
+                                <div class="form-row-2">
+                                    <label class="admin-field">
+                                        <span>Hạn mức đơn COD tối đa (₫) — 0 = không giới hạn</span>
+                                        <input type="number" min="0" step="50000" name="codMaxAmount" value="<?= $e($settings['codMaxAmount'] ?? 0) ?>">
+                                    </label>
+                                    <label class="admin-field">
+                                        <span>Ngưỡng miễn phí Ship Tiêu chuẩn (₫)</span>
+                                        <input type="number" min="0" step="10000" name="freeShippingThreshold" value="<?= $e($settings['freeShippingThreshold'] ?? 500000) ?>">
+                                    </label>
+                                </div>
+                                <div class="form-row-2">
+                                    <label class="admin-field">
+                                        <span>Phí Ship Tiêu chuẩn (2–3 ngày) (₫)</span>
+                                        <input type="number" min="0" step="1000" name="defaultShippingFee" value="<?= $e($settings['defaultShippingFee'] ?? 30000) ?>">
+                                    </label>
+                                    <label class="admin-field">
+                                        <span>Phí Ship Hỏa tốc Express (₫)</span>
+                                        <input type="number" min="0" step="1000" name="expressShippingFee" value="<?= $e($settings['expressShippingFee'] ?? 50000) ?>">
+                                    </label>
+                                </div>
+                                <div>
+                                    <button class="btn-primary" type="submit"><?= $icon('check', 16) ?> Lưu cấu hình Ship COD</button>
+                                </div>
+                            </form>
+                        </div>
+                    </details>
+
+                    <section class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2 class="card-title">Quản lý vận đơn &amp; Đối soát Ship COD (<?= $e(count($codRecords)) ?>)</h2>
+                                <p class="card-subtitle">Theo dõi mã vận đơn, đơn vị giao hàng và xác nhận tiền thu hộ từ shipper — đồng bộ trực tiếp với bảng đơn hàng &amp; SQL</p>
+                            </div>
+                            <div class="admin-actions">
+                                <?php foreach (['all' => 'Tất cả', 'uncollected' => 'Chờ xuất kho', 'collecting' => 'Đang thu hộ', 'collected' => 'Đã thu tiền', 'failed' => 'Thu thất bại', 'cancelled' => 'Đã hủy'] as $stKey => $stLabel):
+                                    $cnt = $codCounts[$stKey] ?? 0;
+                                    $isCur = $curCodStatus === $stKey;
+                                ?>
+                                    <a class="btn-xs <?= $isCur ? 'btn-primary' : 'btn-secondary' ?>" href="admin.php?tab=cod&amp;cod_status=<?= $e($stKey) ?><?= $codFilters['search'] !== '' ? '&amp;cod_search=' . rawurlencode($codFilters['search']) : '' ?>">
+                                        <?= $e($stLabel) ?> (<?= $e($cnt) ?>)
+                                    </a>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <form method="get" class="admin-filters admin-filters--simple" style="margin-bottom:16px">
+                                <input type="hidden" name="tab" value="cod">
+                                <label class="admin-field">
+                                    <span>Tìm mã đơn, tên khách, SĐT, đơn vị vận chuyển hoặc mã vận đơn</span>
+                                    <input type="search" name="cod_search" value="<?= $e($codFilters['search']) ?>" placeholder="VD: VS2026..., GHN, GHTK, 09...">
+                                </label>
+                                <label class="admin-field">
+                                    <span>Trạng thái COD</span>
+                                    <select name="cod_status">
+                                        <option value="all" <?= $curCodStatus === 'all' ? 'selected' : '' ?>>Tất cả trạng thái</option>
+                                        <?php foreach ($codStatusesMeta as $stKey => $stMeta): ?>
+                                            <option value="<?= $e($stKey) ?>" <?= $curCodStatus === $stKey ? 'selected' : '' ?>><?= $e($stMeta['label']) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </label>
+                                <div class="admin-filter-actions">
+                                    <button class="btn-secondary" type="submit"><?= $icon('search', 16) ?> Lọc</button>
+                                    <?php if ($hasCodFilters): ?>
+                                        <a class="btn-secondary" href="admin.php?tab=cod">Đặt lại</a>
+                                    <?php endif; ?>
+                                </div>
+                            </form>
+
+                            <?php if (!$codRecords): ?>
+                                <div class="empty-state">Chưa có đơn hàng Ship COD nào khớp điều kiện lọc.</div>
+                            <?php else: ?>
+                                <div class="admin-table-wrap">
+                                    <table class="vast-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Đơn hàng</th>
+                                                <th>Khách hàng &amp; Giao đến</th>
+                                                <th>Tiền thu hộ &amp; Phí COD</th>
+                                                <th>Đơn vị VC &amp; Vận đơn</th>
+                                                <th>Trạng thái COD</th>
+                                                <th style="text-align:right">Thao tác đối soát</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php foreach ($codRecords as $cRow):
+                                                $cCodStatus = (string)($cRow['resolved_cod_status'] ?? 'uncollected');
+                                                $cCodMeta = OrderWorkflow::codStatusMeta($cCodStatus);
+                                                $cOrdMeta = $statusMeta[$cRow['order_status']] ?? ['label' => $cRow['order_status'], 'badge' => 'badge-neutral'];
+                                                $canActionCod = $cCodStatus !== 'collected' && $cCodStatus !== 'cancelled' && ($cRow['order_status'] ?? '') !== 'cancelled';
+                                            ?>
+                                                <tr>
+                                                    <td>
+                                                        <a class="mono-id" href="admin.php?tab=orders&amp;order=<?= rawurlencode($cRow['id']) ?>" style="font-weight:700"><?= $e($cRow['id']) ?></a>
+                                                        <div style="margin-top:4px"><span class="badge <?= $e($cOrdMeta['badge']) ?>"><?= $e($cOrdMeta['label']) ?></span></div>
+                                                        <div class="admin-muted" style="font-size:.74rem;margin-top:3px"><?= $e($formatDateTime($cRow['created_at'])) ?></div>
+                                                    </td>
+                                                    <td style="min-width:190px">
+                                                        <div class="product-meta-title"><?= $e($cRow['customer_name']) ?></div>
+                                                        <div class="admin-muted" style="font-size:.76rem"><?= $e($cRow['customer_phone'] ?: '—') ?></div>
+                                                        <div class="admin-muted" style="font-size:.74rem;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="<?= $e($cRow['shipping_address']) ?>"><?= $e($cRow['shipping_address']) ?></div>
+                                                    </td>
+                                                    <td>
+                                                        <strong class="price-display"><?= $money($cRow['total']) ?></strong>
+                                                        <div style="font-size:.76rem;color:var(--text-secondary);margin-top:3px">
+                                                            Phí COD: <?= (float)($cRow['cod_fee'] ?? 0) > 0 ? $money($cRow['cod_fee']) : 'Miễn phí' ?>
+                                                            · <?= ($cRow['shipping_method'] ?? 'standard') === 'express' ? 'Hỏa tốc' : 'Tiêu chuẩn' ?>
+                                                        </div>
+                                                        <?php if ((float)($cRow['cod_collected_amount'] ?? 0) > 0): ?>
+                                                            <div style="font-size:.75rem;color:var(--status-success-text);margin-top:2px">Đã thu: <?= $money($cRow['cod_collected_amount']) ?></div>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td style="min-width:185px">
+                                                        <?php if (!empty($cRow['cod_carrier']) || !empty($cRow['cod_tracking_code'])): ?>
+                                                            <div style="font-size:.8rem;font-weight:600"><?= $e($cRow['cod_carrier'] ?: 'Chưa rõ HVC') ?></div>
+                                                            <div style="font-size:.76rem;margin-top:2px">Mã: <span class="mono-id"><?= $e($cRow['cod_tracking_code'] ?: '—') ?></span></div>
+                                                        <?php else: ?>
+                                                            <span class="admin-muted" style="font-size:.76rem">Chưa gán vận đơn</span>
+                                                        <?php endif; ?>
+                                                        <?php if (!empty($cRow['cod_note'])): ?>
+                                                            <div class="admin-muted" style="font-size:.74rem;margin-top:3px" title="<?= $e($cRow['cod_note']) ?>"><?= $e($cRow['cod_note']) ?></div>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td>
+                                                        <span class="badge <?= $e($cCodMeta['badge']) ?>"><?= $e($cCodMeta['label']) ?></span>
+                                                        <?php if (!empty($cRow['cod_collected_at'])): ?>
+                                                            <div class="admin-muted" style="font-size:.72rem;margin-top:4px"><?= $e($formatDateTime($cRow['cod_collected_at'])) ?></div>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td style="text-align:right">
+                                                        <div style="display:grid;gap:6px;justify-items:end">
+                                                            <div class="admin-actions" style="justify-content:flex-end">
+                                                                <?php if ($canActionCod): ?>
+                                                                    <form method="post" onsubmit="return confirm('Xác nhận đã thu đủ tiền COD <?= $e($money($cRow['total'])) ?> từ shipper cho đơn #<?= $e($cRow['id']) ?>?')">
+                                                                        <?= $formAction('admin_cod_confirm_collected') ?>
+                                                                        <input type="hidden" name="order_code" value="<?= $e($cRow['id']) ?>">
+                                                                        <input type="hidden" name="return_tab" value="cod">
+                                                                        <input type="hidden" name="return_cod_status" value="<?= $e($curCodStatus) ?>">
+                                                                        <button class="btn-success-sm" type="submit">Đã thu tiền COD</button>
+                                                                    </form>
+                                                                <?php endif; ?>
+                                                                <a class="btn-secondary btn-xs" href="admin.php?tab=orders&amp;order=<?= rawurlencode($cRow['id']) ?>">Chi tiết</a>
+                                                            </div>
+                                                            <?php if ($canActionCod): ?>
+                                                                <details style="text-align:right">
+                                                                    <summary style="cursor:pointer;font-size:.75rem;color:var(--text-secondary);font-weight:600">Cập nhật vận đơn / Thất bại</summary>
+                                                                    <form method="post" style="display:grid;gap:6px;margin-top:8px;min-width:220px;text-align:left">
+                                                                        <?= $formAction('admin_cod_update_dispatch') ?>
+                                                                        <input type="hidden" name="order_code" value="<?= $e($cRow['id']) ?>">
+                                                                        <input type="hidden" name="return_tab" value="cod">
+                                                                        <input type="hidden" name="return_cod_status" value="<?= $e($curCodStatus) ?>">
+                                                                        <input name="cod_carrier" value="<?= $e($cRow['cod_carrier'] ?? '') ?>" placeholder="Đơn vị VC (GHN, GHTK, Viettel...)" style="font-size:.75rem;padding:5px 8px">
+                                                                        <input name="cod_tracking_code" value="<?= $e($cRow['cod_tracking_code'] ?? '') ?>" placeholder="Mã vận đơn..." style="font-size:.75rem;padding:5px 8px">
+                                                                        <input name="cod_note" value="<?= $e($cRow['cod_note'] ?? '') ?>" placeholder="Ghi chú shipper / đồng kiểm..." style="font-size:.75rem;padding:5px 8px">
+                                                                        <button class="btn-primary btn-xs" type="submit">Lưu vận đơn</button>
+                                                                    </form>
+                                                                    <form method="post" style="display:flex;gap:6px;margin-top:6px;align-items:center" onsubmit="return confirm('Đánh dấu thu hộ COD thất bại cho đơn #<?= $e($cRow['id']) ?>?')">
+                                                                        <?= $formAction('admin_cod_mark_failed') ?>
+                                                                        <input type="hidden" name="order_code" value="<?= $e($cRow['id']) ?>">
+                                                                        <input type="hidden" name="return_tab" value="cod">
+                                                                        <input type="hidden" name="return_cod_status" value="<?= $e($curCodStatus) ?>">
+                                                                        <input name="reason" required minlength="3" placeholder="Lý do giao/thu thất bại..." style="font-size:.74rem;padding:4px 8px;flex:1">
+                                                                        <button class="btn-danger-sm" type="submit" style="padding:4px 8px;font-size:.74rem">Thất bại</button>
+                                                                    </form>
+                                                                </details>
                                                             <?php endif; ?>
                                                         </div>
                                                     </td>
@@ -2123,6 +2533,17 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                             <input type="number" min="0" name="defaultShippingFee" value="<?= $e($settings['defaultShippingFee'] ?? 30000) ?>">
                                         </label>
                                     </div>
+                                    <div class="form-row-2 form-group">
+                                        <label class="admin-field">
+                                            <span>Phí giao hàng hỏa tốc Express (₫)</span>
+                                            <input type="number" min="0" name="expressShippingFee" value="<?= $e($settings['expressShippingFee'] ?? 50000) ?>">
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Phí thu hộ Ship COD (₫)</span>
+                                            <input type="number" min="0" name="codFee" value="<?= $e($settings['codFee'] ?? 0) ?>">
+                                            <small class="admin-muted">Bật/tắt COD, đồng kiểm &amp; hạn mức COD trong <a href="admin.php?tab=cod" style="text-decoration:underline">mục Ship COD</a>.</small>
+                                        </label>
+                                    </div>
                                     <div class="form-group">
                                         <label class="admin-field">
                                             <span>Tên ngân hàng hiển thị</span>
@@ -2414,7 +2835,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                 <div class="admin-alert admin-alert--warning">
                                     <span class="admin-alert-icon"><?= $icon('alert', 18) ?></span>
                                     <span>
-                                        <strong>Chưa cấu hình SMTP thật:</strong> Vui lòng tạo file <code>includes/smtp.local.php</code> (từ mẫu <code>includes/smtp.example.php</code>) hoặc thiết lập biến môi trường <code>SMTP_HOST</code>, <code>SMTP_USERNAME</code>, <code>SMTP_PASSWORD</code> để gửi email thật. Mọi email vẫn được lưu tại đây để gửi lại sau khi cấu hình.
+                                        <strong>Chưa cấu hình SMTP thật:</strong> Vui lòng cấu hình Gmail SMTP (<code>SMTP_HOST=smtp.gmail.com</code>, <code>SMTP_PORT=587</code>, <code>SMTP_USERNAME</code>, <code>SMTP_PASSWORD</code>) trong file <code>.env</code> hoặc <code>includes/smtp.local.php</code> để gửi email thật. Mọi email vẫn được lưu tại đây để gửi lại sau khi cấu hình.
                                     </span>
                                 </div>
                             <?php endif; ?>

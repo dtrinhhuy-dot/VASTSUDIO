@@ -405,7 +405,8 @@ include __DIR__ . '/../partials/header.php';
                                             $canDirectCancel = OrderWorkflow::canCustomerDirectCancel($orderStatus);
                                             $canRequestCancel = OrderWorkflow::canCustomerRequestCancel($orderStatus);
                                             $canConfirmReceipt = OrderWorkflow::canCustomerConfirmReceipt($orderStatus);
-                                            $canRequestReturn = OrderWorkflow::canCustomerRequestReturn($orderStatus);
+                                            $returnWindow = OrderWorkflow::resolveReturnWindow($order);
+                                            $canRequestReturn = OrderWorkflow::canCustomerRequestReturn($orderStatus, $order);
                                             $latestCancel = $order['cancel_requests'][0] ?? null;
                                             $latestReturn = $order['return_requests'][0] ?? null;
                                             $safeDomId = preg_replace('/[^A-Za-z0-9_-]/', '', $orderCode);
@@ -431,11 +432,61 @@ include __DIR__ . '/../partials/header.php';
                                                     <span class="auth-status-badge <?= $e($st[1]) ?>"><?= $e($st[0]) ?></span>
                                                 </div>
 
+                                                <?php if ($orderStatus !== 'cancelled'):
+                                                    $stepMap = [
+                                                        'pending' => 1, 'cancel_requested' => 1,
+                                                        'confirmed' => 2, 'processing' => 2,
+                                                        'shipping' => 3,
+                                                        'delivered' => 4, 'awaiting_confirmation' => 4,
+                                                        'return_requested' => 4, 'return_awaiting_shipment' => 4, 'return_received' => 4,
+                                                        'completed' => 5, 'return_completed' => 5,
+                                                    ];
+                                                    $curStep = $stepMap[$orderStatus] ?? 1;
+                                                    $shopeeSteps = [
+                                                        1 => ['label' => 'Chờ xác nhận', 'sub' => $curStep === 1 ? 'Đang chờ shop' : date('d/m H:i', strtotime((string)$order['created_at']))],
+                                                        2 => ['label' => $orderStatus === 'processing' ? 'Đang đóng gói' : 'Đã xác nhận', 'sub' => !empty($order['confirmed_at']) ? date('d/m H:i', strtotime((string)$order['confirmed_at'])) : 'Shop duyệt đơn'],
+                                                        3 => ['label' => 'Đang giao', 'sub' => !empty($order['shipped_at']) ? date('d/m H:i', strtotime((string)$order['shipped_at'])) : (!empty($order['cod_carrier']) ? (string)$order['cod_carrier'] : 'Đơn vị VC')],
+                                                        4 => ['label' => 'Giao thành công', 'sub' => !empty($order['delivered_at']) ? date('d/m H:i', strtotime((string)$order['delivered_at'])) : 'Chờ nhận hàng'],
+                                                        5 => ['label' => 'Hoàn tất', 'sub' => !empty($order['customer_confirmed_at']) ? date('d/m H:i', strtotime((string)$order['customer_confirmed_at'])) : 'Đã nhận hàng'],
+                                                    ];
+                                                ?>
+                                                    <div class="mini-shopee-stepper" aria-label="Tiến độ xử lý đơn hàng">
+                                                        <?php foreach ($shopeeSteps as $idx => $sMeta):
+                                                            $isDoneStep = ($idx < $curStep) || ($curStep === 5 && $idx === 5);
+                                                            $isWaitStep = ($idx === $curStep && $curStep < 5);
+                                                        ?>
+                                                            <div class="mini-shopee-step <?= $isDoneStep ? 'is-done' : ($isWaitStep ? 'is-waiting' : '') ?>">
+                                                                <span class="mini-shopee-dot"><?= $isDoneStep ? '✓' : $e($idx) ?></span>
+                                                                <div>
+                                                                    <div style="font-weight:<?= $isWaitStep ? '700' : '600' ?>"><?= $e($sMeta['label']) ?></div>
+                                                                    <div style="font-size:.66rem;opacity:.85"><?= $e($sMeta['sub']) ?></div>
+                                                                </div>
+                                                            </div>
+                                                        <?php endforeach; ?>
+                                                    </div>
+                                                    <?php if ($orderStatus === 'pending' && !$isQrPending): ?>
+                                                        <div class="profile-inline-note" style="background:rgba(217,119,6,0.08);border:1px solid rgba(217,119,6,0.28);color:var(--store-gold);">
+                                                            <strong>Đang chờ Shop xác nhận:</strong> VAST STUDIO đang kiểm tra đơn hàng của bạn. Bạn có thể bấm <em>Hủy đơn</em> trực tiếp nếu muốn thay đổi trước khi shop xác nhận.
+                                                        </div>
+                                                    <?php endif; ?>
+                                                <?php endif; ?>
+
                                                 <?php if ($canConfirmReceipt): ?>
                                                     <div class="profile-delivery-callout">
                                                         <strong>Đơn hàng đã được giao hoàn tất</strong>
-                                                        <span>Vui lòng kiểm tra kỹ sản phẩm, sau đó xác nhận đã nhận hàng hoặc gửi yêu cầu đổi trả.</span>
+                                                        <span>Vui lòng kiểm tra kỹ sản phẩm, sau đó xác nhận đã nhận hàng hoặc gửi yêu cầu đổi trả (trong vòng <?= (int)$returnWindow['windowDays'] ?> ngày).</span>
                                                     </div>
+                                                <?php elseif ($orderStatus === 'completed' && !$latestReturn): ?>
+                                                    <?php if (!empty($returnWindow['eligible'])): ?>
+                                                        <div class="profile-inline-note profile-inline-note--info">
+                                                            <strong>Hoàn hàng / Đổi trả trong <?= (int)$returnWindow['windowDays'] ?> ngày:</strong>
+                                                            Bạn vẫn có thể gửi yêu cầu hoàn hàng nếu sản phẩm có lỗi hoặc không đúng mô tả<?= !empty($returnWindow['deadlineAt']) ? ' (hạn chót: ' . $e(date('d/m/Y H:i', strtotime((string)$returnWindow['deadlineAt']))) . ')' : '' ?>.
+                                                        </div>
+                                                    <?php elseif (!empty($returnWindow['expired'])): ?>
+                                                        <div class="profile-inline-note" style="background:var(--bg-subtle);border:1px solid var(--border-color);color:var(--text-muted);">
+                                                            Đã hết thời hạn yêu cầu hoàn hàng / đổi trả (<?= (int)$returnWindow['windowDays'] ?> ngày kể từ lúc nhận hàng).
+                                                        </div>
+                                                    <?php endif; ?>
                                                 <?php endif; ?>
 
                                                 <?php if ($latestCancel && $latestCancel['status'] === 'rejected' && !empty($latestCancel['admin_note'])): ?>
@@ -522,7 +573,7 @@ include __DIR__ . '/../partials/header.php';
 
                                                         <?php if ($canRequestReturn): ?>
                                                             <button type="button" class="btn-order-outline" onclick="Storefront.toggleCustomerPanel('return-panel-<?= $e($safeDomId) ?>')">
-                                                                Yêu cầu đổi trả
+                                                                Yêu cầu hoàn hàng / đổi trả
                                                             </button>
                                                         <?php endif; ?>
 

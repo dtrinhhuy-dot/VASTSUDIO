@@ -24,6 +24,8 @@ class OrderWorkflow
     public const RETURN_PROCESSING_EXCHANGE = 'processing_exchange';
     public const RETURN_COMPLETED = 'completed';
 
+    public const RETURN_WINDOW_DAYS = 7;
+
     public static function orderStatuses(): array
     {
         return [
@@ -131,9 +133,62 @@ class OrderWorkflow
         return in_array($currentStatus, [self::STATUS_DELIVERED, self::STATUS_AWAITING_CONFIRMATION], true);
     }
 
-    public static function canCustomerRequestReturn(string $currentStatus): bool
+    public static function resolveReturnWindow(array $order, int $windowDays = self::RETURN_WINDOW_DAYS): array
     {
-        return in_array($currentStatus, [self::STATUS_DELIVERED, self::STATUS_AWAITING_CONFIRMATION], true);
+        $status = (string)($order['order_status'] ?? $order['current_status'] ?? '');
+        $preStatusCheck = in_array($status, [self::STATUS_DELIVERED, self::STATUS_AWAITING_CONFIRMATION, self::STATUS_COMPLETED], true);
+        if (!$preStatusCheck) {
+            return [
+                'eligible' => false,
+                'expired' => false,
+                'windowDays' => $windowDays,
+                'deadlineAt' => null,
+                'remainingSeconds' => 0,
+            ];
+        }
+        $anchor = trim((string)($order['customer_confirmed_at'] ?? ''));
+        if ($anchor === '') {
+            $anchor = trim((string)($order['delivered_at'] ?? ''));
+        }
+        if ($anchor === '') {
+            return [
+                'eligible' => true,
+                'expired' => false,
+                'windowDays' => $windowDays,
+                'deadlineAt' => null,
+                'remainingSeconds' => $windowDays * 86400,
+            ];
+        }
+        $anchorTs = strtotime($anchor);
+        if ($anchorTs === false) {
+            return [
+                'eligible' => true,
+                'expired' => false,
+                'windowDays' => $windowDays,
+                'deadlineAt' => null,
+                'remainingSeconds' => $windowDays * 86400,
+            ];
+        }
+        $deadlineTs = $anchorTs + ($windowDays * 86400);
+        $remaining = $deadlineTs - time();
+        return [
+            'eligible' => $remaining > 0,
+            'expired' => $remaining <= 0,
+            'windowDays' => $windowDays,
+            'deadlineAt' => date('Y-m-d H:i:s', $deadlineTs),
+            'remainingSeconds' => max(0, $remaining),
+        ];
+    }
+
+    public static function canCustomerRequestReturn(string $currentStatus, ?array $order = null, int $windowDays = self::RETURN_WINDOW_DAYS): bool
+    {
+        if (!in_array($currentStatus, [self::STATUS_DELIVERED, self::STATUS_AWAITING_CONFIRMATION, self::STATUS_COMPLETED], true)) {
+            return false;
+        }
+        if ($order === null) {
+            return true;
+        }
+        return self::resolveReturnWindow($order, $windowDays)['eligible'];
     }
 
     public static function isRevenueRecognized(string $orderStatus): bool
@@ -154,6 +209,23 @@ class OrderWorkflow
             'paid' => 'Đã thanh toán',
             'refunded' => 'Đã hoàn tiền',
         ];
+    }
+
+    public static function codStatuses(): array
+    {
+        return [
+            'uncollected' => ['label' => 'Chờ đóng gói / Thu hộ COD', 'badge' => 'badge-warning'],
+            'collecting' => ['label' => 'Shipper đang giao thu COD', 'badge' => 'badge-info'],
+            'collected' => ['label' => 'Đã thu tiền COD', 'badge' => 'badge-success'],
+            'failed' => ['label' => 'Thu hộ thất bại / Hoàn', 'badge' => 'badge-danger'],
+            'cancelled' => ['label' => 'Đã hủy', 'badge' => 'badge-danger'],
+        ];
+    }
+
+    public static function codStatusMeta(?string $status): array
+    {
+        $all = self::codStatuses();
+        return $all[$status ?: 'uncollected'] ?? $all['uncollected'];
     }
 
     public static function isOnlinePaymentMethod(string $paymentMethod): bool
@@ -211,7 +283,7 @@ class OrderWorkflow
         if ($paymentStatus === 'paid') {
             return [
                 'code' => 'paid',
-                'label' => $isCod ? 'Đã thanh toán (COD)' : 'Đã thanh toán (Admin đã duyệt)',
+                'label' => $isCod ? 'Đã thanh toán (COD)' : 'Đã thanh toán thành công',
                 'shortLabel' => 'Đã thanh toán',
                 'badge' => 'badge-success',
                 'needsAdminApproval' => false,
@@ -221,11 +293,22 @@ class OrderWorkflow
         }
 
         if ($isCod) {
+            $codSt = (string)($order['cod_status'] ?? 'uncollected');
+            $codLabel = match ($codSt) {
+                'collecting' => 'COD — Shipper đang thu hộ',
+                'failed' => 'COD — Thu hộ thất bại',
+                default => 'COD — Thanh toán khi nhận hàng',
+            };
+            $codShort = match ($codSt) {
+                'collecting' => 'COD đang thu hộ',
+                'failed' => 'COD thất bại',
+                default => 'COD chờ thu hộ',
+            };
             return [
                 'code' => 'cod_pending',
-                'label' => 'COD — Thanh toán khi nhận hàng',
-                'shortLabel' => 'COD chờ thu hộ',
-                'badge' => 'badge-neutral',
+                'label' => $codLabel,
+                'shortLabel' => $codShort,
+                'badge' => $codSt === 'failed' ? 'badge-danger' : ($codSt === 'collecting' ? 'badge-info' : 'badge-neutral'),
                 'needsAdminApproval' => false,
                 'requiresCustomerPayment' => false,
                 'isOnline' => false,

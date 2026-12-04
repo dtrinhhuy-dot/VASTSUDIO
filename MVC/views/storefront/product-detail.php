@@ -62,7 +62,7 @@ include __DIR__ . '/../partials/header.php';
                     <!-- Color Selector -->
                     <div class="quickview-option-group">
                         <span class="option-group-label">
-                            Màu sắc: <strong id="pdp-selected-color-label">Đen Washed</strong>
+                            Màu sắc: <strong id="pdp-selected-color-label">Chưa chọn</strong>
                         </span>
                         <div class="quickview-pills-row" id="pdp-colors-container">
                             <!-- Populated by Storefront.js -->
@@ -72,7 +72,7 @@ include __DIR__ . '/../partials/header.php';
                     <!-- Size Selector -->
                     <div class="quickview-option-group">
                         <div class="option-group-label">
-                            <span>Kích thước: <strong id="pdp-selected-size-label">L</strong></span>
+                            <span>Kích thước: <strong id="pdp-selected-size-label">Chưa chọn</strong></span>
                             <a href="javascript:void(0)" onclick="Storefront.openSizeGuideModal()" style="color: var(--store-gold); text-decoration: underline; font-size: 0.8rem; font-weight: 700;">
                                 Bảng chọn size chuẩn
                             </a>

@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/OrderWorkflow.php';
 require_once __DIR__ . '/OrderSchemaMigrator.php';
+require_once __DIR__ . '/PaymentEmailBuilder.php';
 require_once __DIR__ . '/../../includes/Mailer.php';
 
 class OrderService
@@ -17,22 +18,11 @@ class OrderService
 
     public function getStorefrontCatalog(): array
     {
-        $collections = $this->db->query(
-            "SELECT id, name, slug, description, banner, status
-             FROM collections
-             WHERE status = 'active'
-             ORDER BY created_at DESC"
-        )->fetchAll();
-        $collectionNames = [];
-        foreach ($collections as $collection) {
-            $collectionNames[(string)$collection['id']] = (string)$collection['name'];
-        }
-
         $productsRows = $this->db->query(
             "SELECT p.*,
-                    COALESCE(NULLIF(p.status, ''), 'active') AS computed_status
+                    COALESCE(NULLIF(p.status, ''), IF(p.is_active = 1, 'active', 'draft')) AS computed_status
              FROM products p
-             WHERE COALESCE(NULLIF(p.status, ''), 'active') = 'active'
+             WHERE p.is_active = 1 AND COALESCE(NULLIF(p.status, ''), 'active') = 'active'
              ORDER BY p.sales_count DESC, p.id ASC"
         )->fetchAll();
 
@@ -40,49 +30,30 @@ class OrderService
 
         $products = [];
         foreach ($productsRows as $row) {
-            $pid = (string)$row['id'];
+            $pid = (int)$row['id'];
             $sizes = json_decode((string)($row['sizes_json'] ?? '[]'), true) ?: ['Freesize'];
-            if (isset($row['sizes'])) {
-                $sizes = json_decode((string)$row['sizes'], true) ?: ['Freesize'];
-            }
             $colors = json_decode((string)($row['colors_json'] ?? '[]'), true) ?: ['Tiêu chuẩn'];
-            if (isset($row['colors'])) {
-                $colors = json_decode((string)$row['colors'], true) ?: ['Tiêu chuẩn'];
-            }
             $gallery = json_decode((string)($row['gallery_json'] ?? '[]'), true);
-            $storedColorImages = $row['color_images_json'] ?? null;
-            $colorImages = json_decode((string)($storedColorImages ?? '[]'), true);
-            if (($storedColorImages === null || $storedColorImages === '') &&
-                is_array($gallery) && !array_is_list($gallery)) {
-                $colorImages = $gallery;
-            }
-            $primaryImage = $row['image_url'] ?? $row['image'] ?? '';
-            $primaryImage = $primaryImage ?: ($row['fallback_image'] ?? '');
-            if (!is_array($gallery) || !array_is_list($gallery)) {
-                $gallery = [];
-            }
-            if (!$gallery) {
+            $primaryImage = $row['image_url'] ?: ($row['fallback_image'] ?? '');
+            if (!is_array($gallery) || !$gallery) {
                 $gallery = array_values(array_filter([$primaryImage]));
-            }
-            if (!is_array($colorImages)) {
-                $colorImages = [];
             }
 
             $variants = $variantsByProduct[$pid] ?? [];
             $totalVariantStock = $variants
-                ? array_sum(array_map(static fn (array $v): int => (int)$v['stock'], $variants))
-                : (int)($row['stock_quantity'] ?? $row['stock'] ?? 0);
+                ? array_sum(array_map(static fn (array $v): int => (int)($v['stock'] ?? $v['stock_quantity'] ?? 0), $variants))
+                : (int)$row['stock_quantity'];
 
             $products[] = [
-                'id' => $row['code'] ?? $pid,
-                'dbId' => $row['id'],
+                'id' => $row['code'] ?: ('PRD-' . $pid),
+                'dbId' => $pid,
                 'sku' => (string)($row['sku'] ?? ''),
                 'name' => (string)$row['name'],
                 'category' => (string)($row['category'] ?? 'Thời trang'),
-                'collection' => (string)($row['collection_name'] ?? $collectionNames[(string)($row['collection_id'] ?? '')] ?? ''),
+                'collection' => (string)($row['collection_name'] ?? ''),
                 'price' => (float)$row['price'],
                 'originalPrice' => $row['original_price'] !== null ? (float)$row['original_price'] : null,
-                'stock' => max(0, (int)($row['stock_quantity'] ?? $row['stock'] ?? 0)),
+                'stock' => max(0, (int)$row['stock_quantity']),
                 'variantStockTotal' => $totalVariantStock,
                 'sizes' => $sizes,
                 'colors' => $colors,
@@ -90,7 +61,6 @@ class OrderService
                 'image' => $primaryImage,
                 'fallbackImage' => (string)($row['fallback_image'] ?? ''),
                 'gallery' => $gallery,
-                'colorImages' => $colorImages,
                 'description' => (string)($row['description'] ?? ''),
                 'status' => (string)$row['computed_status'],
                 'salesCount' => (int)$row['sales_count'],
@@ -98,9 +68,16 @@ class OrderService
             ];
         }
 
+        $collections = $this->db->query(
+            "SELECT id, name, slug, description, banner, featured, status
+             FROM collections
+             WHERE status = 'active'
+             ORDER BY featured DESC, created_at DESC"
+        )->fetchAll();
+
         $coupons = $this->db->query(
             "SELECT id, code, description, type, value, min_order AS minOrder, usage_limit AS usageLimit,
-                    used_count AS usageCount, expiry_date AS expiryDate, status
+                    usage_count AS usageCount, expiry_date AS expiryDate, status
              FROM coupons
              WHERE status = 'active'
              ORDER BY created_at DESC"
@@ -122,6 +99,7 @@ class OrderService
         $settings['bankName'] = $sepayPublic['bankName'];
         $settings['bankAccount'] = $sepayPublic['bankAccount'];
         $settings['bankOwner'] = $sepayPublic['bankOwner'];
+        $settings = array_merge($settings, self::normalizeShippingCodSettings($settings));
 
         return [
             'products' => $products,
@@ -133,37 +111,32 @@ class OrderService
 
     public function getProductQuickView(string $idOrCode): ?array
     {
-        $productColumns = array_column($this->db->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
-        $hasCode = in_array('code', $productColumns, true);
-        $sql = $hasCode
-            ? 'SELECT * FROM products WHERE code = :code OR id = :id LIMIT 1'
-            : 'SELECT * FROM products WHERE id = :id LIMIT 1';
-        $stmt = $this->db->prepare($sql);
-        $params = ['id' => $idOrCode];
-        if ($hasCode) {
-            $params['code'] = $idOrCode;
-        }
-        $stmt->execute($params);
+        $stmt = $this->db->prepare(
+            "SELECT * FROM products WHERE code = :code OR id = :num_id LIMIT 1"
+        );
+        $stmt->execute([
+            'code' => $idOrCode,
+            'num_id' => ctype_digit($idOrCode) ? (int)$idOrCode : 0,
+        ]);
         $row = $stmt->fetch();
         if (!$row) {
             return null;
         }
 
-        $pid = (string)$row['id'];
+        $pid = (int)$row['id'];
         $varStmt = $this->db->prepare(
             'SELECT id, size, color, sku_variant, stock_quantity FROM product_variants WHERE product_id = :pid ORDER BY id'
         );
         $varStmt->execute(['pid' => $pid]);
         $variants = $varStmt->fetchAll();
 
-        $sizes = json_decode((string)($row['sizes_json'] ?? $row['sizes'] ?? '[]'), true) ?: ['Freesize'];
-        $colors = json_decode((string)($row['colors_json'] ?? $row['colors'] ?? '[]'), true) ?: ['Tiêu chuẩn'];
-        $primaryImage = ($row['image_url'] ?? $row['image'] ?? '') ?: ($row['fallback_image'] ?? '');
+        $sizes = json_decode((string)($row['sizes_json'] ?? '[]'), true) ?: ['Freesize'];
+        $colors = json_decode((string)($row['colors_json'] ?? '[]'), true) ?: ['Tiêu chuẩn'];
+        $primaryImage = $row['image_url'] ?: ($row['fallback_image'] ?? '');
         $gallery = json_decode((string)($row['gallery_json'] ?? '[]'), true);
         $storedColorImages = $row['color_images_json'] ?? null;
         $colorImages = json_decode((string)($storedColorImages ?? '[]'), true);
-        if (($storedColorImages === null || $storedColorImages === '') &&
-            is_array($gallery) && !array_is_list($gallery)) {
+        if (($storedColorImages === null || $storedColorImages === '') && is_array($gallery) && !array_is_list($gallery)) {
             $colorImages = $gallery;
         }
         if (!is_array($gallery) || !array_is_list($gallery) || !$gallery) {
@@ -177,7 +150,7 @@ class OrderService
         }
 
         return [
-            'id' => $row['code'] ?? $pid,
+            'id' => $row['code'] ?: ('PRD-' . $pid),
             'dbId' => $pid,
             'sku' => (string)($row['sku'] ?? ''),
             'name' => (string)$row['name'],
@@ -185,7 +158,7 @@ class OrderService
             'collection' => (string)($row['collection_name'] ?? ''),
             'price' => (float)$row['price'],
             'originalPrice' => $row['original_price'] !== null ? (float)$row['original_price'] : null,
-            'stock' => max(0, (int)($row['stock_quantity'] ?? $row['stock'] ?? 0)),
+            'stock' => max(0, (int)$row['stock_quantity']),
             'sizes' => $sizes,
             'colors' => $colors,
             'variants' => array_map(static fn (array $v): array => [
@@ -365,11 +338,13 @@ class OrderService
                 ];
             }
 
-            $settings = $this->loadSettings();
-            $freeShipThreshold = (float)($settings['freeShippingThreshold'] ?? 500000);
-            $defaultShipFee = (float)($settings['defaultShippingFee'] ?? 30000);
+            $rawSettings = $this->loadSettings();
+            $shipCodCfg = self::normalizeShippingCodSettings($rawSettings);
+            $freeShipThreshold = $shipCodCfg['freeShippingThreshold'];
+            $defaultShipFee = $shipCodCfg['defaultShippingFee'];
+            $expressShipFee = $shipCodCfg['expressShippingFee'];
             $shippingFee = $shippingType === 'express'
-                ? 50000.0
+                ? $expressShipFee
                 : (($subtotal >= $freeShipThreshold || $subtotal <= 0) ? 0.0 : $defaultShipFee);
 
             $discount = 0.0;
@@ -385,18 +360,32 @@ class OrderService
                     ->execute(['code' => $appliedCouponCode]);
             }
 
-            $grandTotal = max(0.0, $subtotal - $discount + $shippingFee);
+            $codFee = 0.0;
+            $codStatus = null;
+            if ($paymentCode === 'cod') {
+                if (!$shipCodCfg['codEnabled']) {
+                    throw new InvalidArgumentException('Hình thức thanh toán Ship COD hiện đang tạm ngưng.');
+                }
+                $codCheckAmount = max(0.0, $subtotal - $discount);
+                if ($shipCodCfg['codMaxAmount'] > 0 && $codCheckAmount > $shipCodCfg['codMaxAmount']) {
+                    throw new InvalidArgumentException('Đơn hàng vượt hạn mức tối đa cho Ship COD (' . $this->money($shipCodCfg['codMaxAmount']) . '). Vui lòng chọn thanh toán SePay QR.');
+                }
+                $codFee = ($shipCodCfg['codFreeThreshold'] > 0 && $subtotal >= $shipCodCfg['codFreeThreshold']) ? 0.0 : $shipCodCfg['codFee'];
+                $codStatus = 'uncollected';
+            }
+
+            $grandTotal = max(0.0, $subtotal - $discount + $shippingFee + $codFee);
             $orderCode = $this->generateUniqueOrderCode();
 
             $insertOrder = $this->db->prepare(
                 "INSERT INTO orders
                  (user_id, customer_name, customer_phone, customer_email, order_code, subtotal, shipping_fee,
                   discount_amount, coupon_code, total_amount, current_status, shipping_address, shipping_method,
-                  note, stock_deducted)
+                  cod_fee, cod_status, note, stock_deducted)
                  VALUES
                  (:user_id, :customer_name, :customer_phone, :customer_email, :order_code, :subtotal, :shipping_fee,
                   :discount_amount, :coupon_code, :total_amount, :current_status, :shipping_address, :shipping_method,
-                  :note, 1)"
+                  :cod_fee, :cod_status, :note, 1)"
             );
             $insertOrder->execute([
                 'user_id' => $userId,
@@ -412,6 +401,8 @@ class OrderService
                 'current_status' => OrderWorkflow::STATUS_PENDING,
                 'shipping_address' => $shippingAddress,
                 'shipping_method' => $shippingMethod,
+                'cod_fee' => $codFee,
+                'cod_status' => $codStatus,
                 'note' => $note !== '' ? $note : null,
             ]);
             $orderNumericId = (int)$this->db->lastInsertId();
@@ -476,7 +467,7 @@ class OrderService
 
         $detail = $this->getOrderFullDetail($orderCode);
         if ($detail) {
-            $this->sendOrderCreatedEmails($detail);
+            $this->sendOrderCreatedEmails($detail, $paymentCode === 'qr');
         }
 
         return $detail ?? ['id' => $orderCode];
@@ -493,6 +484,7 @@ class OrderService
                     COALESCE(NULLIF(o.customer_email, ''), u.email, '') AS resolved_customer_email,
                     (SELECT pm.name FROM payments p JOIN payment_methods pm ON pm.id = p.payment_method_id WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_method,
                     COALESCE((SELECT p.status FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1), 'pending') AS payment_status,
+                    (SELECT p.amount FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_amount,
                     (SELECT p.transaction_code FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_transaction_code,
                     (SELECT p.updated_at FROM payments p WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS payment_updated_at
              FROM orders o
@@ -569,7 +561,7 @@ class OrderService
 
         // Email logs for this order
         $emailStmt = $this->db->prepare(
-            'SELECT id, recipient_email, subject, template_code, status, error_message, attempts, sent_at, last_attempt_at
+            'SELECT id, recipient_email, subject, template_code, body_html, status, error_message, attempts, sent_at, last_attempt_at
              FROM email_logs WHERE order_id = :oid ORDER BY id DESC'
         );
         $emailStmt->execute(['oid' => $numericId]);
@@ -617,12 +609,20 @@ class OrderService
             'shipping_method' => (string)($row['shipping_method'] ?? 'Giao Tiêu Chuẩn (2-3 ngày)'),
             'subtotal' => $subtotal,
             'shipping_fee' => (float)($row['shipping_fee'] ?? 0),
+            'cod_fee' => (float)($row['cod_fee'] ?? 0),
+            'cod_status' => $row['cod_status'] ?? null,
+            'cod_collected_amount' => (float)($row['cod_collected_amount'] ?? 0),
+            'cod_carrier' => $row['cod_carrier'] ?? null,
+            'cod_tracking_code' => $row['cod_tracking_code'] ?? null,
+            'cod_note' => $row['cod_note'] ?? null,
+            'cod_collected_at' => $row['cod_collected_at'] ?? null,
             'discount' => (float)($row['discount_amount'] ?? 0),
             'coupon_code' => $row['coupon_code'] ?? null,
             'total' => (float)$row['total_amount'],
             'refunded_amount' => (float)($row['refunded_amount'] ?? 0),
             'payment_method' => (string)($row['payment_method'] ?? 'COD'),
             'payment_status' => (string)($row['payment_status'] ?? 'pending'),
+            'payment_amount' => (float)($row['payment_amount'] ?? 0),
             'payment_transaction_code' => $row['payment_transaction_code'] ?? null,
             'payment_updated_at' => $row['payment_updated_at'] ?? null,
             'order_status' => (string)$row['current_status'],
@@ -722,6 +722,9 @@ class OrderService
             if ($tsColumn !== null) {
                 $sql .= ", {$tsColumn} = COALESCE({$tsColumn}, NOW())";
             }
+            if ($targetStatus === OrderWorkflow::STATUS_SHIPPING) {
+                $sql .= ", cod_status = IF(cod_status = 'uncollected', 'collecting', cod_status)";
+            }
             $sql .= ' WHERE id = :id';
             $this->db->prepare($sql)->execute([
                 'status' => $targetStatus,
@@ -772,9 +775,13 @@ class OrderService
 
         $detail = $this->getOrderFullDetail($orderCode);
         if ($detail) {
-            $this->sendOrderStatusChangedEmail($detail, $current, $targetStatus, $historyId);
+            if ($targetStatus === OrderWorkflow::STATUS_CONFIRMED) {
+                $this->sendOrderEmailByKind($orderCode, 'order_confirmed');
+            } else {
+                $this->sendOrderStatusChangedEmail($detail, $current, $targetStatus, $historyId);
+            }
         }
-        return $detail ?? [];
+        return $this->getOrderFullDetail($orderCode) ?? [];
     }
 
     public function adminConfirmPayment(string $orderCode, string $adminName, string $note = ''): array
@@ -844,6 +851,7 @@ class OrderService
             throw $exception;
         }
 
+        $this->sendPaymentConfirmationEmail($orderCode, ['gateway' => 'Admin xác nhận thanh toán']);
         return $this->getOrderFullDetail($orderCode) ?? [];
     }
 
@@ -1125,7 +1133,13 @@ class OrderService
             }
 
             $this->db->prepare(
-                'UPDATE orders SET current_status = :status, customer_confirmed_at = COALESCE(customer_confirmed_at, NOW()) WHERE id = :id'
+                "UPDATE orders
+                 SET current_status = :status,
+                     customer_confirmed_at = COALESCE(customer_confirmed_at, NOW()),
+                     cod_status = IF(cod_status IS NOT NULL, 'collected', cod_status),
+                     cod_collected_amount = IF(cod_status IS NOT NULL AND cod_collected_amount = 0, total_amount, cod_collected_amount),
+                     cod_collected_at = IF(cod_status IS NOT NULL AND cod_collected_at IS NULL, NOW(), cod_collected_at)
+                 WHERE id = :id"
             )->execute([
                 'status' => OrderWorkflow::STATUS_COMPLETED,
                 'id' => (int)$order['id'],
@@ -1217,8 +1231,13 @@ class OrderService
                 throw new InvalidArgumentException('Bạn không có quyền gửi yêu cầu đổi trả cho đơn hàng này.');
             }
             $current = (string)$order['current_status'];
+            $retWindow = OrderWorkflow::resolveReturnWindow($order);
             if (!OrderWorkflow::canCustomerRequestReturn($current)) {
-                throw new InvalidArgumentException('Chỉ có thể yêu cầu đổi trả khi đơn ở trạng thái Giao hàng thành công hoặc Chờ xác nhận nhận hàng.');
+                throw new InvalidArgumentException('Chỉ có thể yêu cầu hoàn hàng / đổi trả sau khi đơn hàng đã giao hoặc đã hoàn tất.');
+            }
+            if (!$retWindow['eligible']) {
+                $days = (int)$retWindow['windowDays'];
+                throw new InvalidArgumentException("Đã quá thời hạn yêu cầu hoàn hàng ({$days} ngày kể từ lúc nhận hàng).");
             }
 
             $activeRet = $this->db->prepare(
@@ -1514,17 +1533,22 @@ class OrderService
                 'id' => (int)$req['id'],
             ]);
 
+            $confStmt = $this->db->prepare('SELECT customer_confirmed_at FROM orders WHERE id = :oid LIMIT 1');
+            $confStmt->execute(['oid' => (int)$req['order_id']]);
+            $hasCustomerConfirmed = trim((string)$confStmt->fetchColumn()) !== '';
+            $restoreStatus = $hasCustomerConfirmed ? OrderWorkflow::STATUS_COMPLETED : OrderWorkflow::STATUS_AWAITING_CONFIRMATION;
+
             $this->db->prepare(
                 'UPDATE orders SET current_status = :status WHERE id = :oid'
             )->execute([
-                'status' => OrderWorkflow::STATUS_AWAITING_CONFIRMATION,
+                'status' => $restoreStatus,
                 'oid' => (int)$req['order_id'],
             ]);
 
             $this->logStatusHistory(
                 (int)$req['order_id'],
                 OrderWorkflow::STATUS_RETURN_REQUESTED,
-                OrderWorkflow::STATUS_AWAITING_CONFIRMATION,
+                $restoreStatus,
                 "Admin từ chối đổi trả {$returnCode}: {$rejectReason}",
                 'admin',
                 $adminId,
@@ -1985,6 +2009,7 @@ class OrderService
              SET current_status = :status,
                  pre_cancel_status = NULL,
                  stock_deducted = 0,
+                 cod_status = IF(cod_status IS NOT NULL AND cod_status != 'collected', 'cancelled', cod_status),
                  cancel_reason = :reason,
                  cancelled_by = :by,
                  cancelled_at = COALESCE(cancelled_at, NOW())
@@ -2288,7 +2313,7 @@ class OrderService
         $rows = $this->db->query('SELECT * FROM product_variants ORDER BY id')->fetchAll();
         $map = [];
         foreach ($rows as $row) {
-            $map[(string)$row['product_id']][] = [
+            $map[(int)$row['product_id']][] = [
                 'id' => (int)$row['id'],
                 'size' => (string)$row['size'],
                 'color' => (string)$row['color'],
@@ -2299,12 +2324,256 @@ class OrderService
         return $map;
     }
 
+    public static function normalizeShippingCodSettings(array $settings): array
+    {
+        $bool = static function ($val, bool $default): bool {
+            if ($val === null || $val === '') {
+                return $default;
+            }
+            $parsed = filter_var($val, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            return $parsed ?? $default;
+        };
+
+        return [
+            'freeShippingThreshold' => max(0.0, (float)($settings['freeShippingThreshold'] ?? 500000)),
+            'defaultShippingFee' => max(0.0, (float)($settings['defaultShippingFee'] ?? 30000)),
+            'expressShippingFee' => max(0.0, (float)($settings['expressShippingFee'] ?? 50000)),
+            'codEnabled' => $bool($settings['codEnabled'] ?? null, true),
+            'codFee' => max(0.0, (float)($settings['codFee'] ?? 0)),
+            'codFreeThreshold' => max(0.0, (float)($settings['codFreeThreshold'] ?? 0)),
+            'codMaxAmount' => max(0.0, (float)($settings['codMaxAmount'] ?? 0)),
+            'codAllowInspection' => $bool($settings['codAllowInspection'] ?? null, true),
+        ];
+    }
+
+    public function adminUpdateCodDispatch(
+        string $orderCode,
+        string $carrier,
+        string $trackingCode,
+        string $note,
+        ?int $adminId,
+        string $adminName
+    ): array {
+        $carrier = trim($carrier);
+        $trackingCode = trim($trackingCode);
+        $note = trim($note);
+        if ($carrier === '' && $trackingCode === '') {
+            throw new InvalidArgumentException('Vui lòng nhập đơn vị vận chuyển hoặc mã vận đơn COD.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $order = $this->lockOrderByCode($orderCode);
+            if (!$order) {
+                throw new InvalidArgumentException("Không tìm thấy đơn hàng #{$orderCode}.");
+            }
+            if ((string)$order['current_status'] === OrderWorkflow::STATUS_CANCELLED) {
+                throw new InvalidArgumentException('Không thể cập nhật vận đơn COD cho đơn hàng đã hủy.');
+            }
+
+            $nextCodStatus = ((string)($order['cod_status'] ?? '') === 'collected') ? 'collected' : 'collecting';
+            $this->db->prepare(
+                'UPDATE orders
+                 SET cod_carrier = :carrier,
+                     cod_tracking_code = :tracking,
+                     cod_note = :note,
+                     cod_status = :st
+                 WHERE id = :id'
+            )->execute([
+                'carrier' => $carrier !== '' ? mb_substr($carrier, 0, 100) : null,
+                'tracking' => $trackingCode !== '' ? mb_substr($trackingCode, 0, 100) : null,
+                'note' => $note !== '' ? mb_substr($note, 0, 490) : ($order['cod_note'] ?? null),
+                'st' => $nextCodStatus,
+                'id' => (int)$order['id'],
+            ]);
+
+            $descParts = array_filter([
+                $carrier !== '' ? "ĐVVC: {$carrier}" : '',
+                $trackingCode !== '' ? "Mã vận đơn: {$trackingCode}" : '',
+                $note !== '' ? $note : '',
+            ]);
+            $this->logStatusHistory(
+                (int)$order['id'],
+                (string)$order['current_status'],
+                (string)$order['current_status'],
+                'Cập nhật thông tin giao thu hộ COD (' . implode(' · ', $descParts) . ')',
+                'admin',
+                $adminId,
+                $adminName
+            );
+
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        return $this->getOrderFullDetail($orderCode) ?? [];
+    }
+
+    public function adminConfirmCodCollected(
+        string $orderCode,
+        ?float $collectedAmount,
+        string $note,
+        ?int $adminId,
+        string $adminName
+    ): array {
+        $note = trim($note);
+        $this->db->beginTransaction();
+        try {
+            $order = $this->lockOrderByCode($orderCode);
+            if (!$order) {
+                throw new InvalidArgumentException("Không tìm thấy đơn hàng #{$orderCode}.");
+            }
+            $curStatus = (string)$order['current_status'];
+            if ($curStatus === OrderWorkflow::STATUS_CANCELLED) {
+                throw new InvalidArgumentException('Không thể xác nhận thu tiền COD cho đơn hàng đã hủy.');
+            }
+
+            $oid = (int)$order['id'];
+            $expected = (float)$order['total_amount'];
+            $finalAmount = ($collectedAmount !== null && $collectedAmount > 0) ? $collectedAmount : $expected;
+
+            $this->db->prepare(
+                "UPDATE orders
+                 SET cod_status = 'collected',
+                     cod_collected_amount = :amt,
+                     cod_collected_at = COALESCE(cod_collected_at, NOW()),
+                     cod_note = COALESCE(NULLIF(:note, ''), cod_note)
+                 WHERE id = :id"
+            )->execute([
+                'amt' => $finalAmount,
+                'note' => mb_substr($note, 0, 490),
+                'id' => $oid,
+            ]);
+
+            $payStmt = $this->db->prepare('SELECT id, status FROM payments WHERE order_id = :oid ORDER BY id DESC LIMIT 1 FOR UPDATE');
+            $payStmt->execute(['oid' => $oid]);
+            $payment = $payStmt->fetch();
+            $txCode = 'COD-' . $orderCode;
+            if ($payment) {
+                $pid = (int)$payment['id'];
+                if ((string)$payment['status'] !== 'paid') {
+                    $this->db->prepare(
+                        "UPDATE payments SET status = 'paid', transaction_code = COALESCE(NULLIF(transaction_code, ''), :tcode), updated_at = NOW() WHERE id = :pid"
+                    )->execute(['tcode' => $txCode, 'pid' => $pid]);
+                }
+            } else {
+                $pmId = $this->resolvePaymentMethodId('cod');
+                $this->db->prepare(
+                    "INSERT INTO payments (order_id, payment_method_id, amount, status, transaction_code)
+                     VALUES (:oid, :pmid, :amt, 'paid', :tcode)"
+                )->execute(['oid' => $oid, 'pmid' => $pmId, 'amt' => $finalAmount, 'tcode' => $txCode]);
+                $pid = (int)$this->db->lastInsertId();
+            }
+
+            $auditMsg = "Admin ({$adminName}) đã xác nhận thu đủ tiền COD " . $this->money($finalAmount) . ($note !== '' ? " — {$note}" : '');
+            $this->db->prepare(
+                "INSERT INTO payment_status_history (payment_id, status, gateway_response)
+                 VALUES (:pid, 'paid', :resp)"
+            )->execute(['pid' => $pid, 'resp' => mb_substr($auditMsg, 0, 990)]);
+
+            $this->logStatusHistory($oid, $curStatus, $curStatus, $auditMsg, 'admin', $adminId, $adminName);
+            $this->createNotification(
+                (int)$order['user_id'] ?: null,
+                'customer',
+                $oid,
+                "Đã ghi nhận thanh toán COD #{$orderCode}",
+                'VAST STUDIO đã đối soát thu tiền COD thành công (' . $this->money($finalAmount) . ').',
+                'auth.php?detail_order=' . rawurlencode($orderCode)
+            );
+
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        $this->sendPaymentConfirmationEmail($orderCode, ['gateway' => 'COD — Thanh toán khi nhận hàng', 'transaction_code' => 'COD-' . $orderCode, 'paid_amount' => $finalAmount ?? null]);
+        return $this->getOrderFullDetail($orderCode) ?? [];
+    }
+
+    public function adminMarkCodFailed(string $orderCode, string $reason, ?int $adminId, string $adminName): array
+    {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < 3) {
+            throw new InvalidArgumentException('Vui lòng nhập lý do thu hộ COD thất bại / khách từ chối nhận.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $order = $this->lockOrderByCode($orderCode);
+            if (!$order) {
+                throw new InvalidArgumentException("Không tìm thấy đơn hàng #{$orderCode}.");
+            }
+            if ((string)($order['cod_status'] ?? '') === 'collected') {
+                throw new InvalidArgumentException('Đơn COD này đã xác nhận thu tiền thành công trước đó.');
+            }
+
+            $oid = (int)$order['id'];
+            $this->db->prepare(
+                "UPDATE orders SET cod_status = 'failed', cod_note = :note WHERE id = :id"
+            )->execute(['note' => mb_substr($reason, 0, 490), 'id' => $oid]);
+
+            $this->logStatusHistory(
+                $oid,
+                (string)$order['current_status'],
+                (string)$order['current_status'],
+                "Admin ({$adminName}) ghi nhận thu hộ COD thất bại: {$reason}",
+                'admin',
+                $adminId,
+                $adminName
+            );
+
+            $this->createNotification(
+                (int)$order['user_id'] ?: null,
+                'customer',
+                $oid,
+                "Thông báo giao COD đơn #{$orderCode}",
+                "Đơn hàng COD gặp sự cố giao nhận: {$reason}. Vui lòng liên hệ hotline VAST STUDIO để hỗ trợ.",
+                'order-tracking.php?order=' . rawurlencode($orderCode)
+            );
+
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        return $this->getOrderFullDetail($orderCode) ?? [];
+    }
+
     public static function readMergedSettings(PDO $db): array
     {
         $settings = [];
-        foreach ($this->db->query('SELECT setting_key, setting_value FROM settings') as $row) {
-            $decoded = json_decode((string)$row['setting_value'], true);
-            $settings[$row['setting_key']] = json_last_error() === JSON_ERROR_NONE ? $decoded : $row['setting_value'];
+        try {
+            $hasLegacy = (bool)$db->query("SHOW TABLES LIKE 'store_settings'")->fetchColumn();
+            if ($hasLegacy) {
+                foreach ($db->query('SELECT setting_key, setting_value FROM store_settings') as $row) {
+                    $decoded = json_decode((string)$row['setting_value'], true);
+                    $settings[$row['setting_key']] = json_last_error() === JSON_ERROR_NONE ? $decoded : $row['setting_value'];
+                }
+            }
+        } catch (Throwable $e) {
+        }
+
+        try {
+            $stmt = $db->prepare("SELECT setting_value FROM settings WHERE setting_key = 'storefront' LIMIT 1");
+            $stmt->execute();
+            $val = $stmt->fetchColumn();
+            if ($val !== false) {
+                $decoded = json_decode((string)$val, true);
+                if (is_array($decoded)) {
+                    $settings = array_merge($settings, $decoded);
+                }
+            }
+        } catch (Throwable $e) {
         }
 
         return $settings;
@@ -2336,7 +2605,7 @@ class OrderService
         return "<table style='width:100%;border-collapse:collapse;margin:12px 0;'>{$rows}</table>";
     }
 
-    private function sendOrderCreatedEmails(array $order): void
+    private function sendOrderCreatedEmails(array $order, bool $skipCustomerEmail = false): void
     {
         $baseUrl = $this->mailer->getBaseUrl();
         $orderCode = $order['id'];
@@ -2362,8 +2631,8 @@ class OrderService
             'body_html' => Mailer::wrapHtml("Đơn hàng mới #{$orderCode}", $adminContent, "{$baseUrl}/admin.php?tab=orders&order=" . rawurlencode($orderCode), 'Xem đơn trong Admin'),
         ]);
 
-        // 2. Customer email
-        if (!empty($order['customer_email'])) {
+        // 2. Customer email (skip for unpaid QR orders — confirmation email sends automatically after payment verification)
+        if (!$skipCustomerEmail && !empty($order['customer_email'])) {
             $custContent = "<p>Xin chào <strong>" . htmlspecialchars($order['customer_name'], ENT_QUOTES, 'UTF-8') . "</strong>,</p>
                 <p>Cảm ơn bạn đã đặt hàng tại <strong>VAST STUDIO</strong>. Đơn hàng <strong>#{$orderCode}</strong> đã được tiếp nhận lúc {$order['created_at']}.</p>
                 <p><strong>Địa chỉ nhận hàng:</strong> " . htmlspecialchars($order['shipping_address'], ENT_QUOTES, 'UTF-8') . "<br>
@@ -2380,6 +2649,161 @@ class OrderService
                 'body_html' => Mailer::wrapHtml("Xác nhận đơn hàng #{$orderCode}", $custContent, "{$baseUrl}/order-tracking.php?order=" . rawurlencode($orderCode), 'Theo dõi đơn hàng'),
             ]);
         }
+    }
+
+    /**
+     * Automatically sends at most one payment-confirmation email per paid order.
+     * Safe to invoke multiple times (webhooks, polling, page reload): strict DB idempotency guard prevents duplicates.
+     */
+    public function sendPaymentConfirmationEmail(string $orderCode, array $context = []): array
+    {
+        return $this->sendOrderEmailByKind($orderCode, 'payment', $context);
+    }
+
+    /**
+     * Automatically sends at most one confirmation email per order & kind ('payment' | 'order_confirmed').
+     * Strict DB idempotency prevents duplicate emails across reloads, polling, or repeated webhooks/requests.
+     */
+    public function sendOrderEmailByKind(string $orderCode, string $kind, array $context = []): array
+    {
+        $spec = self::emailKindSpec($kind);
+        $order = $this->getOrderFullDetail(trim($orderCode));
+        if (!$order) {
+            return ['sent' => false, 'status' => 'order_not_found', 'error' => 'Không tìm thấy đơn hàng.'];
+        }
+        if ($kind === 'payment' && ($order['payment_status'] ?? 'pending') !== 'paid') {
+            return ['sent' => false, 'status' => 'not_paid', 'error' => 'Đơn hàng chưa hoàn tất thanh toán.'];
+        }
+        if ($kind === 'order_confirmed' && in_array($order['order_status'] ?? '', [OrderWorkflow::STATUS_PENDING, OrderWorkflow::STATUS_CANCELLED], true)) {
+            return ['sent' => false, 'status' => 'not_confirmed', 'error' => 'Đơn hàng chưa ở trạng thái Đã xác nhận.'];
+        }
+
+        $oid = (int)$order['numeric_id'];
+        $primaryKey = $spec['key_prefix'] . $order['id'];
+
+        $sentStmt = $this->db->prepare(
+            'SELECT id FROM email_logs
+             WHERE order_id = :oid AND template_code = :tpl AND status = \'sent\'
+             LIMIT 1'
+        );
+        $sentStmt->execute(['oid' => $oid, 'tpl' => $spec['template']]);
+        if ($existingSentId = $sentStmt->fetchColumn()) {
+            return ['sent' => true, 'status' => 'skipped_duplicate', 'log_id' => (int)$existingSentId];
+        }
+
+        $recipient = trim((string)($order['customer_email'] ?? ''));
+        $context['mode'] = $spec['mode'];
+        $built = PaymentEmailBuilder::build($order, $this->loadSettings(), $this->mailer->getBaseUrl(), $context);
+
+        $existingStmt = $this->db->prepare('SELECT id FROM email_logs WHERE idempotency_key = :k LIMIT 1');
+        $existingStmt->execute(['k' => $primaryKey]);
+        if ($existingPrimaryId = $existingStmt->fetchColumn()) {
+            return $this->mailer->refreshAndRetry(
+                (int)$existingPrimaryId,
+                $recipient !== '' ? $recipient : 'missing@invalid',
+                $built['subject'],
+                $built['html'],
+                $built['text']
+            );
+        }
+
+        return $this->mailer->sendTemplated([
+            'user_id' => $order['user_id'] ?? null,
+            'order_id' => $oid,
+            'recipient_email' => $recipient,
+            'subject' => $built['subject'],
+            'template_code' => $spec['template'],
+            'idempotency_key' => $primaryKey,
+            'body_html' => $built['html'],
+            'body_text' => $built['text'],
+        ]);
+    }
+
+    public function adminResendPaymentConfirmationEmail(string $orderCode, ?int $adminId, string $adminName): array
+    {
+        return $this->adminResendConfirmationEmail($orderCode, 'payment', $adminId, $adminName);
+    }
+
+    /**
+     * Admin-triggered resend of order or payment confirmation email.
+     * Validates customer email, records resend history, and NEVER alters order or payment statuses.
+     */
+    public function adminResendConfirmationEmail(string $orderCode, string $kind, ?int $adminId, string $adminName): array
+    {
+        $spec = self::emailKindSpec($kind);
+        $orderCode = trim($orderCode);
+        if ($orderCode === '') {
+            throw new InvalidArgumentException('Thiếu mã đơn hàng.');
+        }
+
+        $order = $this->getOrderFullDetail($orderCode);
+        if (!$order) {
+            throw new InvalidArgumentException("Không tìm thấy đơn hàng #{$orderCode}.");
+        }
+        if ($kind === 'payment' && ($order['payment_status'] ?? 'pending') !== 'paid') {
+            throw new InvalidArgumentException("Đơn #{$orderCode} chưa có trạng thái Đã thanh toán nên không thể gửi lại email xác nhận thanh toán.");
+        }
+        if ($kind === 'order_confirmed' && in_array($order['order_status'] ?? '', [OrderWorkflow::STATUS_PENDING, OrderWorkflow::STATUS_CANCELLED], true)) {
+            throw new InvalidArgumentException("Đơn #{$orderCode} chưa được xác nhận nên không thể gửi lại email xác nhận đơn hàng.");
+        }
+
+        $recipient = trim((string)($order['customer_email'] ?? ''));
+        if ($recipient === '' || !filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+            throw new InvalidArgumentException('Khách hàng chưa có địa chỉ email hợp lệ để gửi xác nhận.');
+        }
+
+        $oid = (int)$order['numeric_id'];
+        $built = PaymentEmailBuilder::build($order, $this->loadSettings(), $this->mailer->getBaseUrl(), ['mode' => $spec['mode']]);
+        $primaryKey = $spec['key_prefix'] . $order['id'];
+
+        $primaryStmt = $this->db->prepare('SELECT id, status FROM email_logs WHERE idempotency_key = :k LIMIT 1');
+        $primaryStmt->execute(['k' => $primaryKey]);
+        $primaryRow = $primaryStmt->fetch();
+
+        if ($primaryRow && (string)$primaryRow['status'] !== 'sent') {
+            $res = $this->mailer->refreshAndRetry((int)$primaryRow['id'], $recipient, $built['subject'], $built['html'], $built['text']);
+        } else {
+            $resendKey = $primaryRow
+                ? ($spec['resend_prefix'] . $order['id'] . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(3)))
+                : $primaryKey;
+            $res = $this->mailer->sendTemplated([
+                'user_id' => $order['user_id'] ?? null,
+                'order_id' => $oid,
+                'recipient_email' => $recipient,
+                'subject' => $built['subject'],
+                'template_code' => $spec['template'],
+                'idempotency_key' => $resendKey,
+                'body_html' => $built['html'],
+                'body_text' => $built['text'],
+            ]);
+        }
+
+        $currentOrderStatus = (string)($order['order_status'] ?? OrderWorkflow::STATUS_CONFIRMED);
+        $historyNote = !empty($res['sent'])
+            ? "Admin ({$adminName}) đã gửi lại {$spec['history_label']} tới {$recipient}"
+            : "Admin ({$adminName}) gửi lại {$spec['history_label']} thất bại (" . ($res['error'] ?? 'SMTP error') . ')';
+        $this->logStatusHistory($oid, $currentOrderStatus, $currentOrderStatus, $historyNote, 'admin', $adminId, $adminName);
+
+        return $res;
+    }
+
+    private static function emailKindSpec(string $kind): array
+    {
+        return $kind === 'order_confirmed'
+            ? [
+                'mode' => 'order_confirmed',
+                'template' => 'order_confirmed_customer',
+                'key_prefix' => 'order_confirmed_cust_',
+                'resend_prefix' => 'order_confirmed_resend_',
+                'history_label' => 'email xác nhận đơn hàng',
+            ]
+            : [
+                'mode' => 'payment',
+                'template' => 'sepay_payment_confirmed',
+                'key_prefix' => 'payment_confirmed_cust_',
+                'resend_prefix' => 'payment_confirmed_resend_',
+                'history_label' => 'email xác nhận thanh toán',
+            ];
     }
 
     private function sendOrderStatusChangedEmail(array $order, string $oldStatus, string $newStatus, int $historyId): void

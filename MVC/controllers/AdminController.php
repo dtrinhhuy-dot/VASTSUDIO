@@ -51,7 +51,7 @@ class AdminController
         }
 
         $tab = $_GET['tab'] ?? 'dashboard';
-        $tabs = ['dashboard', 'products', 'orders', 'payments', 'returns', 'sepay', 'collections', 'customers', 'coupons', 'emails', 'settings'];
+        $tabs = ['dashboard', 'products', 'orders', 'payments', 'cod', 'returns', 'sepay', 'collections', 'customers', 'coupons', 'emails', 'settings'];
         if (!in_array($tab, $tabs, true)) {
             $tab = 'dashboard';
         }
@@ -69,6 +69,10 @@ class AdminController
         $paymentFilters = [
             'search' => trim((string)($_GET['pay_search'] ?? '')),
             'status' => (string)($_GET['pay_status'] ?? 'all'),
+        ];
+        $codFilters = [
+            'search' => trim((string)($_GET['cod_search'] ?? '')),
+            'status' => (string)($_GET['cod_status'] ?? 'all'),
         ];
         $customerFilters = [
             'search' => trim((string)($_GET['customer_search'] ?? '')),
@@ -94,6 +98,7 @@ class AdminController
             'productFilters' => $productFilters,
             'orderFilters' => $orderFilters,
             'paymentFilters' => $paymentFilters,
+            'codFilters' => $codFilters,
             'customerFilters' => $customerFilters,
             'returnFilter' => $returnFilter,
             'emailFilter' => $emailFilter,
@@ -106,6 +111,8 @@ class AdminController
             'orders' => $this->model->getOrders($orderFilters),
             'paymentRecords' => $tab === 'payments' ? $this->model->getPaymentRecords($paymentFilters) : [],
             'paymentSummary' => $this->model->getPaymentSummary(),
+            'codRecords' => $tab === 'cod' ? $this->model->getCodRecords($codFilters) : [],
+            'codSummary' => $this->model->getCodSummary(),
             'recentOrders' => $this->model->getRecentOrders(),
             'selectedOrder' => isset($_GET['order']) ? $this->model->getOrder((string)$_GET['order']) : null,
             'returnRequests' => $this->orderService->getReturnRequests($returnFilter),
@@ -168,16 +175,6 @@ class AdminController
         $adminName = (string)($_SESSION['admin_user_name'] ?? 'Quản trị viên cục bộ');
 
         switch ($action) {
-            case 'payment_status_update':
-                $id = trim((string)($_POST['id'] ?? ''));
-                $status = trim((string)($_POST['payment_status'] ?? ''));
-                if ($id === '' || !in_array($status, ['pending', 'paid', 'refunded'], true)) {
-                    throw new InvalidArgumentException('Trạng thái thanh toán không hợp lệ.');
-                }
-                $this->model->updatePaymentStatus($id, $status);
-                $this->redirectUrl('admin.php?tab=orders&order=' . rawurlencode($id), 'Đã cập nhật trạng thái thanh toán.');
-                break;
-
             case 'product_save':
                 $this->requireFields(['name', 'sku', 'category', 'price', 'stock', 'sizes', 'colors']);
                 if (!is_numeric($_POST['price']) || !is_numeric($_POST['stock'])) {
@@ -286,6 +283,23 @@ class AdminController
                 }
                 throw new InvalidArgumentException('Gửi lại email thất bại: ' . ($res['error'] ?? 'Lỗi không xác định'));
 
+            case 'resend_payment_confirmation_email':
+            case 'resend_order_confirmed_email':
+                $orderCode = trim((string)($_POST['order_code'] ?? $_POST['id'] ?? ''));
+                if ($orderCode === '') {
+                    throw new InvalidArgumentException('Không xác định được đơn hàng cần gửi lại email xác nhận.');
+                }
+                $kind = $action === 'resend_order_confirmed_email' ? 'order_confirmed' : 'payment';
+                $label = $kind === 'order_confirmed' ? 'xác nhận đơn hàng' : 'xác nhận thanh toán';
+                $res = $this->orderService->adminResendConfirmationEmail($orderCode, $kind, $adminId, $adminName);
+                if (!empty($res['sent'])) {
+                    $this->redirectUrl(
+                        'admin.php?tab=orders&order=' . rawurlencode($orderCode),
+                        "Đã gửi lại email {$label} cho đơn #{$orderCode}!"
+                    );
+                }
+                throw new InvalidArgumentException("Gửi lại email {$label} thất bại: " . ($res['error'] ?? 'Lỗi SMTP không xác định'));
+
             case 'admin_notifications_read':
                 $this->orderService->markNotificationsRead('admin', null);
                 $this->redirect((string)($_POST['tab'] ?? 'dashboard'), 'Đã đánh dấu tất cả thông báo là đã đọc.');
@@ -378,14 +392,78 @@ class AdminController
                 $this->redirectPaymentReturn((string)($_POST['return_tab'] ?? 'orders'), $orderCode, $res['message'] ?? "Đã từ chối bill thanh toán đơn #{$orderCode}.");
                 break;
 
+            case 'admin_cod_update_dispatch':
+                $orderCode = trim((string)($_POST['order_code'] ?? ''));
+                $this->orderService->adminUpdateCodDispatch(
+                    $orderCode,
+                    (string)($_POST['cod_carrier'] ?? ''),
+                    (string)($_POST['cod_tracking_code'] ?? ''),
+                    (string)($_POST['cod_note'] ?? ''),
+                    $adminId,
+                    $adminName
+                );
+                $this->redirectCodReturn((string)($_POST['return_tab'] ?? 'cod'), $orderCode, "Đã cập nhật vận đơn Ship COD cho đơn #{$orderCode}.");
+                break;
+
+            case 'admin_cod_confirm_collected':
+                $orderCode = trim((string)($_POST['order_code'] ?? ''));
+                $rawAmt = trim((string)($_POST['collected_amount'] ?? ''));
+                $amt = ($rawAmt !== '' && is_numeric($rawAmt)) ? (float)$rawAmt : null;
+                $this->orderService->adminConfirmCodCollected(
+                    $orderCode,
+                    $amt,
+                    (string)($_POST['note'] ?? ''),
+                    $adminId,
+                    $adminName
+                );
+                $this->redirectCodReturn((string)($_POST['return_tab'] ?? 'cod'), $orderCode, "Đã xác nhận thu tiền COD thành công cho đơn #{$orderCode}.");
+                break;
+
+            case 'admin_cod_mark_failed':
+                $orderCode = trim((string)($_POST['order_code'] ?? ''));
+                $this->orderService->adminMarkCodFailed(
+                    $orderCode,
+                    (string)($_POST['reason'] ?? ''),
+                    $adminId,
+                    $adminName
+                );
+                $this->redirectCodReturn((string)($_POST['return_tab'] ?? 'cod'), $orderCode, "Đã ghi nhận thu hộ COD thất bại cho đơn #{$orderCode}.");
+                break;
+
+            case 'cod_settings_save':
+                $settings = $this->model->getSettings();
+                foreach (['freeShippingThreshold', 'defaultShippingFee', 'expressShippingFee', 'codFee', 'codFreeThreshold', 'codMaxAmount'] as $numKey) {
+                    if (isset($_POST[$numKey]) && $_POST[$numKey] !== '') {
+                        $settings[$numKey] = max(0, (float)$_POST[$numKey]);
+                    }
+                }
+                $settings['codEnabled'] = !empty($_POST['codEnabled']);
+                $settings['codAllowInspection'] = !empty($_POST['codAllowInspection']);
+                $this->model->saveSettings($settings);
+                try {
+                    getDatabaseConnection()->prepare("UPDATE payment_methods SET is_active = :act WHERE LOWER(code) = 'cod'")
+                        ->execute(['act' => $settings['codEnabled'] ? 1 : 0]);
+                } catch (Throwable $e) {
+                }
+                $this->redirect('cod', 'Đã lưu cấu hình Ship COD & đồng bộ SQL + Checkout.');
+                break;
+
             case 'settings_save':
                 $settings = $this->model->getSettings();
                 foreach ([
                     'storeName', 'tagline', 'hotline', 'email', 'addressHanoi', 'addressHcm',
-                    'freeShippingThreshold', 'defaultShippingFee', 'bankName', 'bankAccount', 'bankOwner',
+                    'freeShippingThreshold', 'defaultShippingFee', 'expressShippingFee',
+                    'codFee', 'codFreeThreshold', 'codMaxAmount',
+                    'bankName', 'bankAccount', 'bankOwner',
                     'sepayBankCode', 'sepayPrefix', 'sepayCompanyUrl',
                 ] as $key) {
-                    $settings[$key] = trim((string)($_POST[$key] ?? ''));
+                    if (array_key_exists($key, $_POST)) {
+                        $settings[$key] = trim((string)$_POST[$key]);
+                    }
+                }
+                if (isset($_POST['codSettingsSubmitted'])) {
+                    $settings['codEnabled'] = !empty($_POST['codEnabled']);
+                    $settings['codAllowInspection'] = !empty($_POST['codAllowInspection']);
                 }
                 $settings['sepayEnabled'] = !empty($_POST['sepayEnabled']);
                 $settings['sepayRequireAuth'] = !empty($_POST['sepayRequireAuth']);
@@ -445,6 +523,7 @@ class AdminController
             'products' => 'Quản lý Sản phẩm',
             'orders' => 'Quản lý Đơn hàng',
             'payments' => 'Quản lý Thanh toán & Đối soát',
+            'cod' => 'Quản lý Ship COD & Phí vận chuyển',
             'returns' => 'Quản lý Đổi Trả & Hoàn Tiền',
             'sepay' => 'Giao dịch & Webhook SePay',
             'collections' => 'Bộ sưu tập thời trang',
@@ -454,6 +533,19 @@ class AdminController
             'settings' => 'Cài đặt Cửa hàng',
         ];
         return $titles[$tab] ?? 'Tổng quan kinh doanh';
+    }
+
+    private function redirectCodReturn(string $returnTo, string $orderCode, string $message): void
+    {
+        if ($returnTo === 'orders') {
+            $this->redirectUrl('admin.php?tab=orders&order=' . rawurlencode($orderCode), $message);
+        }
+        if ($returnTo === 'payments') {
+            $this->redirectPaymentReturn('payments', $orderCode, $message);
+        }
+        $codStatus = trim((string)($_POST['return_cod_status'] ?? ''));
+        $dest = 'admin.php?tab=cod' . ($codStatus !== '' && $codStatus !== 'all' ? '&cod_status=' . rawurlencode($codStatus) : '');
+        $this->redirectUrl($dest, $message);
     }
 
     private function redirectPaymentReturn(string $returnTo, string $orderCode, string $message): void
