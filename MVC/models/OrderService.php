@@ -134,11 +134,19 @@ class OrderService
         $colors = json_decode((string)($row['colors_json'] ?? '[]'), true) ?: ['Tiêu chuẩn'];
         $primaryImage = $row['image_url'] ?: ($row['fallback_image'] ?? '');
         $gallery = json_decode((string)($row['gallery_json'] ?? '[]'), true);
-        if (!is_array($gallery) || !$gallery) {
+        $storedColorImages = $row['color_images_json'] ?? null;
+        $colorImages = json_decode((string)($storedColorImages ?? '[]'), true);
+        if (($storedColorImages === null || $storedColorImages === '') && is_array($gallery) && !array_is_list($gallery)) {
+            $colorImages = $gallery;
+        }
+        if (!is_array($gallery) || !array_is_list($gallery) || !$gallery) {
             $gallery = array_values(array_unique(array_filter([
                 $primaryImage,
                 $row['fallback_image'] ?? '',
             ])));
+        }
+        if (!is_array($colorImages)) {
+            $colorImages = [];
         }
 
         return [
@@ -162,6 +170,7 @@ class OrderService
             'image' => $primaryImage,
             'fallbackImage' => (string)($row['fallback_image'] ?? ''),
             'gallery' => $gallery,
+            'colorImages' => $colorImages,
             'description' => (string)($row['description'] ?? ''),
             'salesCount' => (int)$row['sales_count'],
         ];

@@ -4,7 +4,95 @@ class OrderSchemaMigrator
 {
     public static function ensureSchema(PDO $db): array
     {
-        return self::migrate($db);
+        $log = [];
+        $legacyOrders = (bool)$db->query("SHOW COLUMNS FROM orders LIKE 'order_code'")->fetch();
+        $orderIdType = $legacyOrders ? 'BIGINT UNSIGNED NOT NULL' : 'VARCHAR(30) NOT NULL';
+
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS payment_methods (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                code VARCHAR(50) NOT NULL,
+                name VARCHAR(100) NOT NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_payment_methods_code (code)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS payments (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                order_id {$orderIdType},
+                payment_method_id BIGINT UNSIGNED NOT NULL,
+                amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+                status VARCHAR(30) NOT NULL DEFAULT 'pending',
+                paid_at DATETIME DEFAULT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_payments_order (order_id),
+                CONSTRAINT fk_payments_method FOREIGN KEY (payment_method_id) REFERENCES payment_methods(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS payment_status_history (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                payment_id BIGINT UNSIGNED NOT NULL,
+                status VARCHAR(30) NOT NULL,
+                note TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_payment_status_payment (payment_id),
+                CONSTRAINT fk_payment_status_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS order_status_history (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                order_id {$orderIdType},
+                status VARCHAR(50) NOT NULL,
+                note TEXT,
+                admin_id BIGINT UNSIGNED DEFAULT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_order_status_history_order (order_id),
+                CONSTRAINT fk_order_status_history_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS email_logs (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                user_id BIGINT UNSIGNED DEFAULT NULL,
+                recipient_email VARCHAR(191) NOT NULL,
+                subject VARCHAR(255) NOT NULL,
+                template_code VARCHAR(100) DEFAULT NULL,
+                status VARCHAR(30) NOT NULL DEFAULT 'pending',
+                error_message TEXT,
+                sent_at DATETIME DEFAULT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_email_logs_status (status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $methodSeed = [
+            'cod' => 'Thanh toán khi nhận hàng',
+            'qr' => 'Thanh toán QR',
+        ];
+        $insertMethod = $db->prepare(
+            'INSERT IGNORE INTO payment_methods (code, name, is_active) VALUES (:code, :name, 1)'
+        );
+        foreach ($methodSeed as $code => $name) {
+            $insertMethod->execute(['code' => $code, 'name' => $name]);
+        }
+
+        $log[] = 'Ensured payment and order workflow tables';
+        $migrated = self::migrate($db);
+        return array_merge($log, $migrated);
     }
 
     public static function migrate(PDO $db): array
@@ -15,6 +103,7 @@ class OrderSchemaMigrator
 
         // 1. Extend products with gallery_json & product_variants table
         self::addColumnIfMissing($db, 'products', 'gallery_json', 'MEDIUMTEXT NULL', $log);
+        self::addColumnIfMissing($db, 'products', 'color_images_json', 'MEDIUMTEXT NULL', $log);
 
         $productIdType = $legacyProducts ? 'BIGINT UNSIGNED NOT NULL' : 'VARCHAR(30) NOT NULL';
         $db->exec(

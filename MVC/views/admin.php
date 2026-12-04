@@ -847,6 +847,10 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                             <input type="url" name="image" value="<?= $e($editProduct['image'] ?? '') ?>" placeholder="https://example.com/image.jpg">
                                             <small class="product-field-hint">Dùng đường dẫn ảnh trực tiếp (HTTPS).</small>
                                         </label>
+                                        <label class="admin-field form-span-full"><span>Ảnh thật theo màu (JSON)</span>
+                                            <textarea name="color_images" rows="3" placeholder='{"Đen":"https://.../anh-den.jpg","Trắng":"https://.../anh-trang.jpg"}'><?= $e($editProduct['color_images_json'] ?? '') ?></textarea>
+                                            <small class="product-field-hint">Nhập URL ảnh thật tương ứng từng màu (tùy chọn).</small>
+                                        </label>
                                         <?php if (!empty($editProduct['image'])): ?>
                                             <div class="product-image-preview-wrap">
                                                 <img class="product-image-preview" src="<?= $e($editProduct['image']) ?>" alt="Ảnh hiện tại của <?= $e($editProduct['name']) ?>">

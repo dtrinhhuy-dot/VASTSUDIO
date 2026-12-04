@@ -323,6 +323,13 @@ require_once __DIR__ . '/../../../includes/config.php';
     </script>
     <script src="js/icons.js?v=202612021400"></script>
     <script src="js/models/StoreModel.js?v=202612021400"></script>
+    <script>
+        if (window.StoreModel && window.__VAST_LIVE_CATALOG__ &&
+            Array.isArray(window.__VAST_LIVE_CATALOG__.products) &&
+            window.__VAST_LIVE_CATALOG__.products.length > 0) {
+            window.StoreModel.syncLiveCatalog(window.__VAST_LIVE_CATALOG__);
+        }
+    </script>
     <script src="js/storefront.js?v=202612021400"></script>
     <?= $extraScripts ?? '' ?>
     <script>
