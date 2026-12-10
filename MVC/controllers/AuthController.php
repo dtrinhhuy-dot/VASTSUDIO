@@ -2,17 +2,20 @@
 
 require_once __DIR__ . '/../models/CustomerAuthModel.php';
 require_once __DIR__ . '/../models/OrderService.php';
+require_once __DIR__ . '/../models/SocialAuthService.php';
 
 class AuthController
 {
     private CustomerAuthModel $model;
     private OrderService $orderService;
+    private SocialAuthService $socialAuth;
 
-    public function __construct(CustomerAuthModel $model, ?OrderService $orderService = null)
+    public function __construct(CustomerAuthModel $model, ?OrderService $orderService = null, ?SocialAuthService $socialAuth = null)
     {
         $this->model = $model;
         $db = getDatabaseConnection();
         $this->orderService = $orderService ?? new OrderService($db);
+        $this->socialAuth = $socialAuth ?? new SocialAuthService($db);
     }
 
     public function handleRequest(): array
@@ -27,6 +30,7 @@ class AuthController
 
         $activeTab = ($_GET['tab'] ?? 'login') === 'register' ? 'register' : 'login';
         $redirect = $this->sanitizeRedirect((string)($_GET['redirect'] ?? $_POST['redirect'] ?? ''));
+        $oauthSetupHint = null;
         $oldInput = [
             'login_identifier' => '',
             'reg_name' => '',
@@ -34,6 +38,21 @@ class AuthController
             'reg_email' => '',
             'reg_city' => 'Hà Nội',
         ];
+
+        $oauthAction = trim((string)($_GET['oauth'] ?? ''));
+        if ($oauthAction !== '') {
+            try {
+                $this->handleOAuthGet($oauthAction, $redirect);
+            } catch (InvalidArgumentException $exception) {
+                $error = $exception->getMessage();
+                if (in_array($oauthAction, ['google_start', 'facebook_start'], true)) {
+                    $prov = $oauthAction === 'google_start' ? 'google' : 'facebook';
+                    if (!$this->socialAuth->isConfigured($prov)) {
+                        $oauthSetupHint = $prov;
+                    }
+                }
+            }
+        }
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $action = (string)($_POST['action'] ?? '');
@@ -87,9 +106,84 @@ class AuthController
             'currentUser' => $currentUser,
             'userOrders' => $userOrders,
             'notifications' => $notifications,
+            'activeCoupons' => $this->orderService->getActivePublicCoupons(),
             'returnOrderCode' => trim((string)($_GET['return_order'] ?? '')),
             'detailOrderCode' => trim((string)($_GET['detail_order'] ?? '')),
+            'oauthConfig' => $this->socialAuth->getProviderStatus(),
+            'oauthSetupHint' => $oauthSetupHint,
+            'phoneOtpPending' => is_array($_SESSION['phone_otp_pending'] ?? null) ? $_SESSION['phone_otp_pending'] : null,
+            'isLocalRequest' => $this->socialAuth->isLocalRequest(),
         ];
+    }
+
+    private function handleOAuthGet(string $oauthAction, string $redirect): void
+    {
+        if (in_array($oauthAction, ['google_start', 'facebook_start'], true)) {
+            $provider = $oauthAction === 'google_start' ? 'google' : 'facebook';
+            $mode = ($_GET['mode'] ?? 'login') === 'link' ? 'link' : 'login';
+            if ($mode === 'link') {
+                $this->requireAuthenticatedCustomer();
+            }
+            if (!$this->socialAuth->isConfigured($provider)) {
+                $label = $provider === 'google' ? 'Google' : 'Facebook';
+                $envKeys = $provider === 'google'
+                    ? 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET'
+                    : 'FACEBOOK_APP_ID & FACEBOOK_APP_SECRET';
+                $cb = $this->socialAuth->getProviderStatus()[$provider . 'Callback'] ?? '';
+                throw new InvalidArgumentException(
+                    "Đăng nhập {$label} thật chưa có {$envKeys}. Vui lòng nhập khóa {$label} OAuth trong .env hoặc Admin → Cài đặt hệ thống (Redirect URI: {$cb})."
+                );
+            }
+            header('Location: ' . $this->socialAuth->buildAuthorizeUrl($provider, $mode, $redirect), true, 302);
+            exit;
+        }
+
+        if (in_array($oauthAction, ['google_callback', 'facebook_callback'], true)) {
+            $provider = $oauthAction === 'google_callback' ? 'google' : 'facebook';
+            if (!empty($_GET['error'])) {
+                throw new InvalidArgumentException('Bạn đã hủy đăng nhập/liên kết qua ' . ucfirst($provider) . '.');
+            }
+            $profile = $this->socialAuth->exchangeCodeForProfile(
+                $provider,
+                (string)($_GET['code'] ?? ''),
+                (string)($_GET['state'] ?? '')
+            );
+            $this->completeOAuthProfile($profile);
+        }
+    }
+
+    private function completeOAuthProfile(array $profile): void
+    {
+        $provider = (string)$profile['provider'];
+        $providerLabel = $provider === 'google' ? 'Google' : 'Facebook';
+        $mode = (string)($profile['mode'] ?? 'login');
+        $redirect = $this->sanitizeRedirect((string)($profile['redirect'] ?? ''));
+
+        if ($mode === 'link') {
+            $userId = $this->requireAuthenticatedCustomer();
+            $updated = $this->model->linkOAuthProvider(
+                $userId,
+                $provider,
+                (string)$profile['provider_id'],
+                (string)($profile['avatar_url'] ?? '')
+            );
+            $this->storeSessionUser($updated);
+            $_SESSION['customer_flash_success'] = "Đã liên kết tài khoản {$providerLabel} với hồ sơ của bạn.";
+            $this->redirectTo('auth.php');
+        }
+
+        $user = $this->model->authenticateOrRegisterOAuth(
+            $provider,
+            (string)$profile['provider_id'],
+            (string)($profile['email'] ?? ''),
+            (string)($profile['name'] ?? ''),
+            (string)($profile['avatar_url'] ?? '')
+        );
+        session_regenerate_id(true);
+        $this->storeSessionUser($user);
+        $_SESSION['customer_csrf'] = bin2hex(random_bytes(32));
+        $_SESSION['customer_flash_success'] = "Đã đăng nhập bằng {$providerLabel}! Xin chào " . $user['name'] . '.';
+        $this->redirectTo($redirect !== '' ? $redirect : 'auth.php');
     }
 
     private function handlePost(string $redirect): void
@@ -215,6 +309,62 @@ class AuthController
                 $this->redirectTo('auth.php');
                 break;
 
+            case 'customer_phone_otp_send':
+                $purpose = ($_POST['purpose'] ?? 'login') === 'link' ? 'link' : 'login';
+                $uid = null;
+                if ($purpose === 'link') {
+                    $uid = $this->requireAuthenticatedCustomer();
+                }
+                $otpRes = $this->socialAuth->sendPhoneOtp(getDatabaseConnection(), (string)($_POST['phone'] ?? ''), $purpose, $uid);
+                $_SESSION['phone_otp_pending'] = [
+                    'phone' => $otpRes['phone'],
+                    'purpose' => $purpose,
+                    'name' => trim((string)($_POST['name'] ?? '')),
+                    'demoOtp' => $otpRes['demoOtp'],
+                ];
+                $msg = $otpRes['smsSent']
+                    ? ('Đã gửi mã OTP 6 số tới SĐT ' . $otpRes['phone'] . '.')
+                    : ('Đã tạo mã OTP xác thực cho SĐT ' . $otpRes['phone'] . ' (Mã thử nghiệm: ' . $otpRes['demoOtp'] . ').');
+                $_SESSION['customer_flash_success'] = $msg;
+                $this->redirectTo('auth.php?tab=' . ($purpose === 'link' ? 'profile' : 'login') . ($redirect !== '' ? '&redirect=' . rawurlencode($redirect) : ''));
+                break;
+
+            case 'customer_phone_otp_verify':
+                $purpose = ($_POST['purpose'] ?? 'login') === 'link' ? 'link' : 'login';
+                $phoneInput = (string)($_POST['phone'] ?? '');
+                $verifiedPhone = $this->socialAuth->verifyPhoneOtp(getDatabaseConnection(), $phoneInput, (string)($_POST['otp'] ?? ''), $purpose);
+                unset($_SESSION['phone_otp_pending']);
+
+                if ($purpose === 'link') {
+                    $userId = $this->requireAuthenticatedCustomer();
+                    $updated = $this->model->markPhoneVerified($userId, $verifiedPhone);
+                    $this->storeSessionUser($updated);
+                    $_SESSION['customer_flash_success'] = "Đã xác thực và liên kết SĐT {$verifiedPhone} thành công!";
+                    $this->redirectTo('auth.php');
+                }
+
+                $user = $this->model->authenticateOrRegisterByPhone($verifiedPhone, (string)($_POST['name'] ?? ''));
+                session_regenerate_id(true);
+                $this->storeSessionUser($user);
+                $_SESSION['customer_csrf'] = bin2hex(random_bytes(32));
+                $_SESSION['customer_flash_success'] = "Đăng nhập / xác thực SĐT {$verifiedPhone} thành công! Chào " . $user['name'] . '.';
+                $this->redirectTo($redirect !== '' ? $redirect : 'auth.php');
+                break;
+
+            case 'customer_phone_otp_reset':
+                unset($_SESSION['phone_otp_pending']);
+                $this->redirectTo('auth.php');
+                break;
+
+            case 'customer_oauth_unlink':
+                $userId = $this->requireAuthenticatedCustomer();
+                $provider = trim((string)($_POST['provider'] ?? ''));
+                $updated = $this->model->unlinkOAuthProvider($userId, $provider);
+                $this->storeSessionUser($updated);
+                $_SESSION['customer_flash_success'] = 'Đã gỡ liên kết tài khoản ' . ($provider === 'google' ? 'Google' : 'Facebook') . '.';
+                $this->redirectTo('auth.php');
+                break;
+
             case 'customer_logout':
                 $this->clearSessionUser();
                 session_regenerate_id(true);
@@ -247,6 +397,7 @@ class AuthController
             'phone' => $user['phone'],
             'city' => $user['city'],
             'tier' => $user['tier'],
+            'avatar_url' => $user['avatar_url'] ?? null,
         ];
     }
 

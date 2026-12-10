@@ -319,6 +319,7 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
         .settings-submit-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:20px;padding:18px 22px;background:var(--bg-surface);border:1px solid var(--border-color);border-radius:var(--radius-lg);box-shadow:var(--shadow-sm)}
         .form-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
         .form-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+        .form-grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
         .form-span-full{grid-column:1 / -1}
         @media(max-width:1120px){
             .admin-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -337,14 +338,14 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
         }
         @media(max-width:720px){
             .product-editor-section{grid-template-columns:1fr;gap:14px}
-            .product-fields--three,.form-grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}
+            .product-fields--three,.form-grid-3,.form-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
             .admin-filters,.admin-filters--simple,.admin-filters--search,.form-grid-2{grid-template-columns:1fr}
         }
         @media(max-width:560px){
             .topbar{height:auto;padding:14px 16px;flex-wrap:wrap}
             .topbar-right{width:100%;justify-content:space-between;flex-wrap:wrap}
             .content-area{padding:16px}
-            .product-fields--two,.product-fields--three,.form-grid-3{grid-template-columns:1fr}
+            .product-fields--two,.product-fields--three,.form-grid-3,.form-grid-4{grid-template-columns:1fr}
         }
         @media print{
             .sidebar,.topbar,.table-toolbar,.panel-disclosure,.admin-alert,.actions-cell,form,button,.btn-primary,.btn-secondary{display:none!important}
@@ -1402,17 +1403,37 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                 </div>
 
                                 <div class="order-summary-box" style="margin-bottom:20px">
+                                    <?php
+                                    $ordShipDisc = (float)($selectedOrder['shipping_discount'] ?? 0);
+                                    $ordRawShip = (float)($selectedOrder['shipping_fee'] ?? 0) + $ordShipDisc;
+                                    $ordVoucherLabel = match ((string)($selectedOrder['voucher_type'] ?? '')) {
+                                        'freeship' => 'Free Ship',
+                                        'combined' => 'Giảm giá + Free Ship',
+                                        'discount' => 'Giảm giá đơn',
+                                        default => 'Voucher',
+                                    };
+                                    ?>
                                     <div class="summary-line">
                                         <span>Tổng tiền hàng (Tạm tính)</span>
                                         <span><?= $money($selectedOrder['subtotal']) ?></span>
                                     </div>
                                     <div class="summary-line">
-                                        <span>Phí vận chuyển</span>
-                                        <span><?= (float)$selectedOrder['shipping_fee'] == 0.0 ? '<strong style="color:var(--status-success-text)">Miễn phí</strong>' : $money($selectedOrder['shipping_fee']) ?></span>
+                                        <span><?= $ordShipDisc > 0 ? 'Phí vận chuyển ban đầu' : 'Phí vận chuyển' ?></span>
+                                        <span><?= $ordRawShip == 0.0 ? '<strong style="color:var(--status-success-text)">Miễn phí</strong>' : $money($ordRawShip) ?></span>
                                     </div>
+                                    <?php if ($ordShipDisc > 0): ?>
+                                        <div class="summary-line" style="color:var(--status-success-text)">
+                                            <span>Voucher Free Ship (<?= $e($selectedOrder['coupon_code'] ?: '') ?>)</span>
+                                            <span>-<?= $money($ordShipDisc) ?></span>
+                                        </div>
+                                        <div class="summary-line">
+                                            <span>Phí vận chuyển sau giảm</span>
+                                            <span><?= (float)$selectedOrder['shipping_fee'] == 0.0 ? '<strong style="color:var(--status-success-text)">Miễn phí</strong>' : $money($selectedOrder['shipping_fee']) ?></span>
+                                        </div>
+                                    <?php endif; ?>
                                     <?php if ((float)$selectedOrder['discount'] > 0): ?>
                                         <div class="summary-line" style="color:var(--status-danger-text)">
-                                            <span>Giảm giá<?= !empty($selectedOrder['coupon_code']) ? ' (' . $e($selectedOrder['coupon_code']) . ')' : '' ?></span>
+                                            <span>Giảm giá<?= !empty($selectedOrder['coupon_code']) ? ' (' . $e($selectedOrder['coupon_code']) . ' · ' . $e($ordVoucherLabel) . ')' : '' ?></span>
                                             <span>-<?= $money($selectedOrder['discount']) ?></span>
                                         </div>
                                     <?php endif; ?>
@@ -2325,14 +2346,19 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                         <?php endif; ?>
                     </section>
 
-                <?php elseif ($tab === 'coupons'): ?>
-                    <details class="panel-disclosure">
+                <?php elseif ($tab === 'coupons'):
+                    $ec = $editCoupon ?? null;
+                    $ecCat = (string)($ec['voucher_category'] ?? 'discount');
+                    $ecType = (string)($ec['type'] ?? 'fixed');
+                    $ecShipMode = (!empty($ec['shipping_discount']) && (float)$ec['shipping_discount'] > 0) ? 'capped' : 'all';
+                ?>
+                    <details class="panel-disclosure" <?= $ec ? 'open' : '' ?>>
                         <summary>
                             <span class="panel-disclosure-left">
-                                <span class="panel-disclosure-mark"><?= $icon('plus', 18) ?></span>
+                                <span class="panel-disclosure-mark"><?= $icon($ec ? 'edit' : 'plus', 18) ?></span>
                                 <span class="panel-disclosure-copy">
-                                    <strong>Tạo mã khuyến mãi mới</strong>
-                                    <small>Thiết lập mã giảm giá theo số tiền hoặc phần trăm</small>
+                                    <strong><?= $ec ? 'Chỉnh sửa voucher: ' . $e($ec['code']) : 'Tạo mã khuyến mãi / Free Ship mới' ?></strong>
+                                    <small>Hỗ trợ Giảm giá đơn hàng, Miễn phí vận chuyển (Free Ship) hoặc kết hợp cả hai</small>
                                 </span>
                             </span>
                             <span class="panel-disclosure-right">
@@ -2340,57 +2366,156 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                             </span>
                         </summary>
                         <div class="panel-disclosure-body">
-                            <form method="post">
+                            <form method="post" id="admin-coupon-form">
                                 <?= $formAction('coupon_save') ?>
+                                <input type="hidden" name="id" value="<?= $e($ec['id'] ?? '') ?>">
                                 <div class="form-grid-3">
                                     <label class="admin-field">
                                         <span>Mã voucher *</span>
-                                        <input name="code" required placeholder="VD: AUTUMN100K">
+                                        <input name="code" required value="<?= $e($ec['code'] ?? '') ?>" placeholder="VD: VAST50FREESHIP">
                                     </label>
                                     <label class="admin-field" style="grid-column:span 2">
                                         <span>Mô tả ưu đãi *</span>
-                                        <input name="description" required placeholder="VD: Giảm 100.000₫ cho đơn hàng từ 1.000.000₫">
+                                        <input name="description" required value="<?= $e($ec['description'] ?? '') ?>" placeholder="VD: Giảm 50.000₫ + Miễn phí vận chuyển cho đơn từ 500.000₫">
                                     </label>
+
                                     <label class="admin-field">
-                                        <span>Loại giảm giá</span>
-                                        <select name="type">
-                                            <option value="fixed">Số tiền cố định (₫)</option>
-                                            <option value="percent">Phần trăm (%)</option>
+                                        <span>Loại voucher *</span>
+                                        <select name="voucher_category" id="cp-category" onchange="syncCouponFormFields()">
+                                            <option value="discount" <?= $ecCat === 'discount' ? 'selected' : '' ?>>Giảm giá đơn hàng</option>
+                                            <option value="freeship" <?= $ecCat === 'freeship' ? 'selected' : '' ?>>Miễn phí vận chuyển (Free Ship)</option>
+                                            <option value="combined" <?= $ecCat === 'combined' ? 'selected' : '' ?>>Giảm giá + Free Ship</option>
+                                        </select>
+                                    </label>
+
+                                    <label class="admin-field">
+                                        <span>Trạng thái hoạt động</span>
+                                        <select name="status">
+                                            <option value="active" <?= ($ec['status'] ?? 'active') === 'active' ? 'selected' : '' ?>>Đang hoạt động</option>
+                                            <option value="inactive" <?= ($ec['status'] ?? '') === 'inactive' ? 'selected' : '' ?>>Tạm tắt</option>
+                                        </select>
+                                    </label>
+
+                                    <label class="admin-field">
+                                        <span>Đơn hàng tối thiểu (₫) *</span>
+                                        <input type="number" min="0" step="1000" name="min_order" required value="<?= $e(isset($ec['min_order']) ? (int)$ec['min_order'] : 0) ?>" placeholder="500000">
+                                    </label>
+                                </div>
+
+                                <div class="form-grid-3" id="cp-discount-fields" style="margin-top:14px;">
+                                    <label class="admin-field">
+                                        <span>Kiểu giảm giá đơn</span>
+                                        <select name="type" id="cp-type" onchange="syncCouponFormFields()">
+                                            <option value="fixed" <?= $ecType === 'fixed' ? 'selected' : '' ?>>Số tiền cố định (₫)</option>
+                                            <option value="percent" <?= $ecType === 'percent' ? 'selected' : '' ?>>Phần trăm (%)</option>
                                         </select>
                                     </label>
                                     <label class="admin-field">
-                                        <span>Giá trị giảm *</span>
-                                        <input type="number" min="0" step="1" name="value" required placeholder="100000">
+                                        <span id="cp-value-label">Giá trị giảm *</span>
+                                        <input type="number" min="0" step="1" name="value" id="cp-value" value="<?= $e(isset($ec['value']) && (float)$ec['value'] > 0 ? rtrim(rtrim((string)$ec['value'], '0'), '.') : '') ?>" placeholder="50000">
+                                    </label>
+                                    <label class="admin-field" id="cp-max-discount-wrap">
+                                        <span id="cp-max-discount-label">Mức giảm tối đa (₫)</span>
+                                        <input type="number" min="0" step="1000" name="max_discount" id="cp-max-discount" value="<?= $e(!empty($ec['max_discount']) ? (int)$ec['max_discount'] : '') ?>" placeholder="VD: 100000">
+                                    </label>
+                                </div>
+
+                                <div class="form-grid-3" id="cp-freeship-fields" style="margin-top:14px;">
+                                    <label class="admin-field">
+                                        <span>Phạm vi Free Ship</span>
+                                        <select name="free_ship_mode" id="cp-ship-mode" onchange="syncCouponFormFields()">
+                                            <option value="all" <?= $ecShipMode === 'all' ? 'selected' : '' ?>>Miễn phí toàn bộ phí vận chuyển</option>
+                                            <option value="capped" <?= $ecShipMode === 'capped' ? 'selected' : '' ?>>Giới hạn số tiền ship được giảm (₫)</option>
+                                        </select>
+                                    </label>
+                                    <label class="admin-field" id="cp-ship-cap-wrap" style="grid-column:span 2">
+                                        <span>Giá trị giảm phí vận chuyển tối đa (₫) *</span>
+                                        <input type="number" min="1000" step="1000" name="shipping_discount" id="cp-ship-cap" value="<?= $e(!empty($ec['shipping_discount']) ? (int)$ec['shipping_discount'] : '') ?>" placeholder="VD: 30000">
+                                    </label>
+                                </div>
+
+                                <div class="form-grid-4" style="margin-top:14px;">
+                                    <label class="admin-field">
+                                        <span>Giới hạn lượt sử dụng *</span>
+                                        <input type="number" min="1" name="usage_limit" required value="<?= $e($ec['usage_limit'] ?? 200) ?>" placeholder="200">
                                     </label>
                                     <label class="admin-field">
-                                        <span>Đơn tối thiểu (₫) *</span>
-                                        <input type="number" min="0" step="1" name="min_order" required placeholder="500000">
+                                        <span>Số lần dùng / mỗi khách *</span>
+                                        <input type="number" min="0" name="per_user_limit" required value="<?= $e($ec['per_user_limit'] ?? 1) ?>" placeholder="1 (0 = không giới hạn)">
                                     </label>
                                     <label class="admin-field">
-                                        <span>Giới hạn lượt dùng *</span>
-                                        <input type="number" min="1" name="usage_limit" required placeholder="200">
+                                        <span>Ngày bắt đầu</span>
+                                        <input type="date" name="start_date" value="<?= $e($ec['start_date'] ?? date('Y-m-d')) ?>">
                                     </label>
                                     <label class="admin-field">
                                         <span>Ngày hết hạn *</span>
-                                        <input type="date" name="expiry_date" required>
+                                        <input type="date" name="expiry_date" required value="<?= $e($ec['expiry_date'] ?? date('Y-m-d', strtotime('+30 days'))) ?>">
                                     </label>
                                 </div>
+
                                 <div class="editor-footer" style="margin-top:16px">
-                                    <span class="editor-footer-hint">Nếu chọn giảm theo phần trăm, nhập giá trị từ 1 đến 100.</span>
-                                    <button class="btn-primary" type="submit">
-                                        <?= $icon('check', 16) ?>
-                                        <span>Tạo voucher</span>
-                                    </button>
+                                    <span class="editor-footer-hint" id="cp-form-hint">Giảm theo phần trăm bắt buộc nhập Mức giảm tối đa. Lượt sử dụng chỉ tăng khi đơn hàng thanh toán thành công.</span>
+                                    <div style="display:flex;gap:8px;">
+                                        <?php if ($ec): ?>
+                                            <a href="admin.php?tab=coupons" class="btn-secondary" style="text-decoration:none;">Hủy sửa</a>
+                                        <?php endif; ?>
+                                        <button class="btn-primary" type="submit">
+                                            <?= $icon('check', 16) ?>
+                                            <span><?= $ec ? 'Cập nhật voucher' : 'Tạo voucher' ?></span>
+                                        </button>
+                                    </div>
                                 </div>
                             </form>
                         </div>
                     </details>
 
+                    <script>
+                    function syncCouponFormFields() {
+                        const catEl = document.getElementById('cp-category');
+                        const typeEl = document.getElementById('cp-type');
+                        const shipModeEl = document.getElementById('cp-ship-mode');
+                        if (!catEl || !typeEl || !shipModeEl) return;
+
+                        const cat = catEl.value;
+                        const needDiscount = (cat === 'discount' || cat === 'combined');
+                        const needShip = (cat === 'freeship' || cat === 'combined');
+                        const isPercent = typeEl.value === 'percent';
+                        const shipCapped = shipModeEl.value === 'capped';
+
+                        const discWrap = document.getElementById('cp-discount-fields');
+                        const shipWrap = document.getElementById('cp-freeship-fields');
+                        const valEl = document.getElementById('cp-value');
+                        const maxWrap = document.getElementById('cp-max-discount-wrap');
+                        const maxEl = document.getElementById('cp-max-discount');
+                        const shipCapWrap = document.getElementById('cp-ship-cap-wrap');
+                        const shipCapEl = document.getElementById('cp-ship-cap');
+
+                        if (discWrap) discWrap.style.display = needDiscount ? 'grid' : 'none';
+                        if (shipWrap) shipWrap.style.display = needShip ? 'grid' : 'none';
+
+                        if (valEl) {
+                            valEl.required = needDiscount;
+                            document.getElementById('cp-value-label').textContent = isPercent ? 'Phần trăm giảm (1–100%) *' : 'Giá trị giảm đơn (₫) *';
+                            valEl.placeholder = isPercent ? '15' : '50000';
+                            valEl.max = isPercent ? '100' : '';
+                        }
+                        if (maxWrap && maxEl) {
+                            maxWrap.style.display = (needDiscount && isPercent) ? '' : 'none';
+                            maxEl.required = needDiscount && isPercent;
+                        }
+                        if (shipCapWrap && shipCapEl) {
+                            shipCapWrap.style.display = (needShip && shipCapped) ? '' : 'none';
+                            shipCapEl.required = needShip && shipCapped;
+                        }
+                    }
+                    syncCouponFormFields();
+                    </script>
+
                     <section class="card">
                         <div class="card-header">
                             <div>
                                 <h2 class="card-title">Danh sách mã khuyến mãi</h2>
-                                <p class="card-subtitle">Tổng cộng <?= $e(count($coupons)) ?> mã ưu đãi</p>
+                                <p class="card-subtitle">Tổng cộng <?= $e(count($coupons)) ?> mã ưu đãi (Lượt sử dụng tự động cập nhật sau khi đơn thanh toán thành công)</p>
                             </div>
                         </div>
                         <?php if (!$coupons): ?>
@@ -2403,12 +2528,12 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                 <table class="vast-table">
                                     <thead>
                                         <tr>
-                                            <th>Mã voucher</th>
+                                            <th>Mã / Loại</th>
                                             <th>Mô tả ưu đãi</th>
-                                            <th>Mức giảm</th>
+                                            <th>Chi tiết ưu đãi</th>
                                             <th>Đơn tối thiểu</th>
                                             <th>Lượt sử dụng</th>
-                                            <th>Hạn dùng</th>
+                                            <th>Hiệu lực &amp; Trạng thái</th>
                                             <th style="text-align:right">Thao tác</th>
                                         </tr>
                                     </thead>
@@ -2416,16 +2541,43 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                         <?php foreach ($coupons as $coupon):
                                             $used = (int)($coupon['used_count'] ?? 0);
                                             $limit = (int)($coupon['usage_limit'] ?? 0);
+                                            $perUser = (int)($coupon['per_user_limit'] ?? 1);
                                             $usagePct = $limit > 0 ? min(100, (int)round($used / $limit * 100)) : 0;
-                                            $isExpired = !empty($coupon['expiry_date']) && $coupon['expiry_date'] < date('Y-m-d');
+                                            $today = date('Y-m-d');
+                                            $isExpired = !empty($coupon['expiry_date']) && $coupon['expiry_date'] < $today;
+                                            $notStarted = !empty($coupon['start_date']) && $coupon['start_date'] > $today;
+                                            $isActive = ($coupon['status'] ?? 'active') === 'active';
+                                            $cat = (string)($coupon['voucher_category'] ?? 'discount');
+                                            $catMeta = match ($cat) {
+                                                'freeship' => ['Free Ship', 'badge-info'],
+                                                'combined' => ['Giảm giá + Free Ship', 'badge-purple'],
+                                                default => ['Giảm giá đơn', 'badge-warning'],
+                                            };
                                         ?>
                                             <tr>
-                                                <td><span class="coupon-code-chip"><?= $e($coupon['code']) ?></span></td>
-                                                <td style="color:var(--text-primary);max-width:300px"><?= $e($coupon['description']) ?></td>
                                                 <td>
-                                                    <span class="badge badge-success" style="font-size:.78rem">
-                                                        Giảm <?= $coupon['type'] === 'percent' ? $e(rtrim(rtrim((string)$coupon['value'], '0'), '.')) . '%' : $money($coupon['value']) ?>
-                                                    </span>
+                                                    <div style="display:grid;gap:5px;justify-items:start;">
+                                                        <span class="coupon-code-chip"><?= $e($coupon['code']) ?></span>
+                                                        <span class="badge <?= $catMeta[1] ?>" style="font-size:.7rem;"><?= $e($catMeta[0]) ?></span>
+                                                    </div>
+                                                </td>
+                                                <td style="color:var(--text-primary);max-width:250px"><?= $e($coupon['description']) ?></td>
+                                                <td>
+                                                    <div style="display:grid;gap:4px;">
+                                                        <?php if ($cat !== 'freeship'): ?>
+                                                            <span class="badge badge-success" style="font-size:.75rem;justify-self:start;">
+                                                                Giảm <?= $coupon['type'] === 'percent' ? $e(rtrim(rtrim((string)$coupon['value'], '0'), '.')) . '%' : $money($coupon['value']) ?>
+                                                                <?= !empty($coupon['max_discount']) ? ' (tối đa ' . $money($coupon['max_discount']) . ')' : '' ?>
+                                                            </span>
+                                                        <?php endif; ?>
+                                                        <?php if (in_array($cat, ['freeship', 'combined'], true)): ?>
+                                                            <span class="badge badge-info" style="font-size:.75rem;justify-self:start;">
+                                                                <?= !empty($coupon['shipping_discount']) && (float)$coupon['shipping_discount'] > 0
+                                                                    ? 'Free Ship tối đa ' . $money($coupon['shipping_discount'])
+                                                                    : 'Free Ship 100%' ?>
+                                                            </span>
+                                                        <?php endif; ?>
+                                                    </div>
                                                 </td>
                                                 <td><?= $money($coupon['min_order']) ?></td>
                                                 <td>
@@ -2436,15 +2588,33 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                                                 <div class="usage-meter-fill" style="width:<?= $usagePct ?>%"></div>
                                                             </div>
                                                         <?php endif; ?>
+                                                        <small class="admin-muted" style="font-size:.7rem;">
+                                                            <?= $perUser > 0 ? $e($perUser) . ' lần/khách' : 'Không giới hạn/khách' ?>
+                                                        </small>
                                                     </div>
                                                 </td>
                                                 <td>
-                                                    <span class="badge <?= $isExpired ? 'badge-danger' : 'badge-neutral' ?>">
-                                                        <?= $e($formatDateOnly($coupon['expiry_date'] ?: '')) ?>
-                                                    </span>
+                                                    <div style="display:grid;gap:4px;justify-items:start;">
+                                                        <span class="badge <?= !$isActive ? 'badge-neutral' : ($isExpired ? 'badge-danger' : ($notStarted ? 'badge-warning' : 'badge-success')) ?>">
+                                                            <?= !$isActive ? 'Đang tắt' : ($isExpired ? 'Hết hạn' : ($notStarted ? 'Chưa bắt đầu' : 'Đang hoạt động')) ?>
+                                                        </span>
+                                                        <small class="admin-muted" style="font-size:.72rem;">
+                                                            <?= !empty($coupon['start_date']) ? $e($formatDateOnly($coupon['start_date'])) . ' → ' : '' ?><?= $e($formatDateOnly($coupon['expiry_date'] ?: '')) ?>
+                                                        </small>
+                                                    </div>
                                                 </td>
                                                 <td style="text-align:right">
                                                     <div class="actions-cell" style="justify-content:flex-end">
+                                                        <a class="btn-icon-sm" href="admin.php?tab=coupons&amp;edit_coupon=<?= $e(urlencode((string)$coupon['id'])) ?>" title="Chỉnh sửa voucher">
+                                                            <?= $icon('edit', 15) ?>
+                                                        </a>
+                                                        <form method="post" class="admin-inline">
+                                                            <?= $formAction('coupon_toggle_status') ?>
+                                                            <input type="hidden" name="id" value="<?= $e($coupon['id']) ?>">
+                                                            <button class="btn-secondary btn-xs" type="submit" title="<?= $isActive ? 'Tạm tắt voucher' : 'Bật lại voucher' ?>">
+                                                                <?= $isActive ? 'Tắt' : 'Bật' ?>
+                                                            </button>
+                                                        </form>
                                                         <details class="delete-confirm">
                                                             <summary class="btn-icon-sm delete-btn" title="Xóa mã khuyến mãi">
                                                                 <span class="delete-confirm-label-closed" style="display:inline-flex"><?= $icon('trash', 15) ?></span>
@@ -2606,6 +2776,55 @@ $hasCustomerFilters = $customerFilters['search'] !== '' || $customerFilters['tie
                                     <div class="admin-alert admin-alert--info" style="font-size:.78rem;display:grid;gap:4px">
                                         <strong>URL Webhook gắn lên SePay (<a href="<?= $e($sepayConfig['companyUrl'] ?? 'https://my.sepay.vn/company/ordersuccess') ?>" target="_blank" rel="noopener">Mở my.sepay.vn →</a>):</strong>
                                         <code><?= $e($sepayConfig['webhookUrl'] ?? '') ?></code>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section class="card" id="oauth-settings" style="grid-column:1 / -1;">
+                                <div class="card-header">
+                                    <div>
+                                        <h2 class="card-title">Đăng nhập Google, Facebook &amp; OTP SĐT (OAuth 2.0 Thật)</h2>
+                                        <p class="card-subtitle">Nhập Client ID / Secret thật (ưu tiên lấy từ <code>.env</code> nếu đã khai báo) để chuyển hướng thẳng sang trang đăng nhập tài khoản Google / Facebook thật</p>
+                                    </div>
+                                    <span class="badge <?= !empty($oauthConfig['googleConfigured']) ? 'badge-success' : 'badge-warning' ?>">
+                                        <?= !empty($oauthConfig['googleConfigured']) ? 'Google OAuth Sẵn sàng' : 'Chưa gắn Google OAuth' ?>
+                                    </span>
+                                </div>
+                                <div class="card-body">
+                                    <div class="form-row-2 form-group">
+                                        <label class="admin-field">
+                                            <span>Google Client ID (<a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="text-decoration:underline">Google Cloud Console →</a>)</span>
+                                            <input name="googleClientId" value="<?= $e($settings['googleClientId'] ?? '') ?>" placeholder="1234567890-xxxx.apps.googleusercontent.com">
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Google Client Secret</span>
+                                            <input type="password" name="googleClientSecret" autocomplete="off" placeholder="<?= !empty($settings['googleClientSecret']) ? '•••••••• (Đã lưu — bỏ trống nếu giữ nguyên)' : 'GOCSPX-...' ?>">
+                                        </label>
+                                    </div>
+                                    <div class="form-row-2 form-group">
+                                        <label class="admin-field">
+                                            <span>Facebook App ID (<a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener" style="text-decoration:underline">Meta for Developers →</a>)</span>
+                                            <input name="facebookAppId" value="<?= $e($settings['facebookAppId'] ?? '') ?>" placeholder="VD: 123456789012345">
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Facebook App Secret</span>
+                                            <input type="password" name="facebookAppSecret" autocomplete="off" placeholder="<?= !empty($settings['facebookAppSecret']) ? '•••••••• (Đã lưu — bỏ trống nếu giữ nguyên)' : 'Dán Facebook App Secret...' ?>">
+                                        </label>
+                                    </div>
+                                    <div class="form-row-2 form-group">
+                                        <label class="admin-field">
+                                            <span>SMS Gateway Webhook URL (gửi OTP thật qua SMS)</span>
+                                            <input name="smsWebhookUrl" value="<?= $e($settings['smsWebhookUrl'] ?? '') ?>" placeholder="https://sms-gateway.example.com/send">
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>SMS API Key (tùy chọn)</span>
+                                            <input type="password" name="smsApiKey" autocomplete="off" placeholder="<?= !empty($settings['smsApiKey']) ? '•••••••• (Đã lưu — bỏ trống nếu giữ nguyên)' : 'Bearer token nếu SMS gateway yêu cầu' ?>">
+                                        </label>
+                                    </div>
+                                    <div class="admin-alert admin-alert--info" style="font-size:.78rem;display:grid;gap:4px;margin-bottom:0">
+                                        <strong>Authorized Redirect URI cần dán vào Google Cloud / Facebook App:</strong>
+                                        <div>Google: <code><?= $e($oauthConfig['googleCallback'] ?? '') ?></code></div>
+                                        <div>Facebook: <code><?= $e($oauthConfig['facebookCallback'] ?? '') ?></code></div>
                                     </div>
                                 </div>
                             </section>

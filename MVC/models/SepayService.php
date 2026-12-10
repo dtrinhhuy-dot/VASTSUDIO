@@ -606,6 +606,8 @@ class SepayService
                 ]);
                 $paidPaymentId = (int)$this->db->lastInsertId();
             }
+            require_once __DIR__ . '/OrderService.php';
+            OrderService::syncCouponUsageOnPaid($this->db, $oid);
 
             $this->db->prepare(
                 "INSERT INTO payment_status_history (payment_id, status, gateway_response)
@@ -777,6 +779,8 @@ class SepayService
                 ]);
                 $paidPaymentId = (int)$this->db->lastInsertId();
             }
+            require_once __DIR__ . '/OrderService.php';
+            OrderService::syncCouponUsageOnPaid($this->db, $oid);
 
             $historyText = "Admin ({$adminName}) đã duyệt xác nhận thanh toán QR ({$refCode})" . ($note !== '' ? ": {$note}" : '');
             $this->db->prepare(

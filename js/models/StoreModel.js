@@ -1163,28 +1163,87 @@
         }
 
         // --- COUPON VALIDATION ---
-        validateCoupon(code, subtotal) {
-            if (!code) return { valid: false, message: 'Vui lòng nhập mã giảm giá' };
-            const coupons = this.getCoupons();
-            const coupon = coupons.find(c => c.code.toUpperCase() === code.trim().toUpperCase() && c.status === 'active');
-            
-            if (!coupon) {
-                return { valid: false, message: 'Mã giảm giá không hợp lệ hoặc đã hết hạn' };
+        evaluateCouponObject(coupon, subtotal, shippingFee = 0) {
+            if (!coupon || (coupon.status && coupon.status !== 'active')) {
+                return { valid: false, message: 'Mã voucher không hợp lệ hoặc đã ngừng áp dụng' };
             }
-            if (subtotal < coupon.minOrder) {
-                return { 
-                    valid: false, 
-                    message: `Mã ${coupon.code} chỉ áp dụng cho đơn hàng từ ${coupon.minOrder.toLocaleString('vi-VN')}₫` 
+            const today = new Date().toISOString().slice(0, 10);
+            if (coupon.startDate && String(coupon.startDate) > today) {
+                return { valid: false, message: `Mã ${coupon.code} chưa đến ngày bắt đầu áp dụng (${coupon.startDate})` };
+            }
+            if (coupon.expiryDate && String(coupon.expiryDate) < today) {
+                return { valid: false, message: 'Mã voucher này đã hết hạn sử dụng' };
+            }
+            const limit = Number(coupon.usageLimit || 0);
+            const used = Number(coupon.usageCount || 0);
+            if (limit > 0 && used >= limit) {
+                return { valid: false, message: 'Mã voucher này đã hết lượt sử dụng' };
+            }
+            const minOrder = Number(coupon.minOrder || 0);
+            if (subtotal < minOrder) {
+                return {
+                    valid: false,
+                    message: `Mã ${coupon.code} chỉ áp dụng cho đơn hàng từ ${minOrder.toLocaleString('vi-VN')}₫`
                 };
             }
 
+            const category = ['discount', 'freeship', 'combined'].includes(coupon.voucherCategory)
+                ? coupon.voucherCategory
+                : 'discount';
+
             let discount = 0;
-            if (coupon.type === 'fixed') {
-                discount = coupon.value;
-            } else if (coupon.type === 'percent') {
-                discount = Math.round(subtotal * (coupon.value / 100));
+            if (category === 'discount' || category === 'combined') {
+                if (coupon.type === 'fixed') {
+                    discount = Number(coupon.value || 0);
+                } else if (coupon.type === 'percent') {
+                    discount = Math.round(subtotal * (Number(coupon.value || 0) / 100));
+                }
+                const maxDisc = Number(coupon.maxDiscount || 0);
+                if (maxDisc > 0) {
+                    discount = Math.min(discount, maxDisc);
+                }
+                discount = Math.min(subtotal, Math.max(0, discount));
             }
-            return { valid: true, coupon, discount };
+
+            let shippingDiscount = 0;
+            if ((category === 'freeship' || category === 'combined') && Number(shippingFee) > 0) {
+                const shipCap = Number(coupon.shippingDiscount || 0);
+                shippingDiscount = shipCap > 0
+                    ? Math.min(Number(shippingFee), shipCap)
+                    : Number(shippingFee);
+            }
+
+            return {
+                valid: true,
+                coupon,
+                discount,
+                shippingDiscount,
+                totalSaving: discount + shippingDiscount
+            };
+        }
+
+        upsertCoupon(coupon) {
+            if (!coupon || !coupon.code) return;
+            const list = this.getCoupons();
+            const normalized = String(coupon.code).trim().toUpperCase();
+            const idx = list.findIndex(c => String(c.code || '').trim().toUpperCase() === normalized);
+            const record = { status: 'active', ...coupon, code: normalized };
+            if (idx > -1) {
+                list[idx] = { ...list[idx], ...record };
+            } else {
+                list.unshift(record);
+            }
+            localStorage.setItem(STORAGE_KEYS.COUPONS, JSON.stringify(list));
+        }
+
+        validateCoupon(code, subtotal, shippingFee = 0) {
+            if (!code) return { valid: false, message: 'Vui lòng nhập mã giảm giá' };
+            const coupons = this.getCoupons();
+            const coupon = coupons.find(c => String(c.code || '').trim().toUpperCase() === code.trim().toUpperCase() && c.status === 'active');
+            if (!coupon) {
+                return { valid: false, message: 'Mã giảm giá không tồn tại hoặc đã hết hạn' };
+            }
+            return this.evaluateCouponObject(coupon, subtotal, shippingFee);
         }
 
         // --- COLLECTION MODEL METHODS ---

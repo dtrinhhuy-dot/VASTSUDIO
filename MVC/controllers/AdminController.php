@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../models/AdminStoreModel.php';
 require_once __DIR__ . '/../models/OrderService.php';
 require_once __DIR__ . '/../models/SepayService.php';
+require_once __DIR__ . '/../models/SocialAuthService.php';
 
 class AdminController
 {
@@ -122,12 +123,14 @@ class AdminController
             'sepayBanks' => SepayService::supportedBanks(),
             'sepayApiAccounts' => in_array($tab, ['sepay', 'settings'], true) ? $this->sepayService->getBankAccountsFromApi() : null,
             'sepayPendingApprovals' => $tab === 'sepay' ? $this->sepayService->getOrdersPendingPaymentApproval(50) : [],
+            'oauthConfig' => $tab === 'settings' ? (new SocialAuthService(getDatabaseConnection()))->getProviderStatus() : [],
             'emailLogs' => $this->orderService->getEmailLogs($emailFilter, 80),
             'smtpConfigured' => $mailer->isConfigured(),
             'adminNotifications' => $this->orderService->getNotifications('admin', null, 12),
             'collections' => $this->model->getCollections(),
             'customers' => $this->model->getCustomers($customerFilters),
             'coupons' => $this->model->getCoupons(),
+            'editCoupon' => isset($_GET['edit_coupon']) ? $this->model->getCoupon((string)$_GET['edit_coupon']) : null,
             'topProducts' => $this->model->getTopProducts(),
             'settings' => $this->model->getSettings(),
             'orderCounts' => $this->model->getOrderCounts(),
@@ -312,19 +315,58 @@ class AdminController
                 break;
 
             case 'coupon_save':
-                $this->requireFields(['code', 'description', 'value', 'min_order', 'usage_limit', 'expiry_date']);
-                if (!is_numeric($_POST['value']) || !is_numeric($_POST['min_order']) || !is_numeric($_POST['usage_limit'])) {
-                    throw new InvalidArgumentException('Giá trị ưu đãi, đơn tối thiểu và giới hạn lượt dùng phải là số.');
+                $this->requireFields(['code', 'description', 'min_order', 'usage_limit', 'expiry_date']);
+                $category = (string)($_POST['voucher_category'] ?? 'discount');
+                if (!in_array($category, ['discount', 'freeship', 'combined'], true)) {
+                    throw new InvalidArgumentException('Loại voucher không hợp lệ.');
                 }
-                if (($_POST['type'] ?? '') === 'percent' && ((float)$_POST['value'] <= 0 || (float)$_POST['value'] > 100)) {
-                    throw new InvalidArgumentException('Mức giảm theo phần trăm phải lớn hơn 0 và không vượt quá 100%.');
+                if (!is_numeric($_POST['min_order']) || (float)$_POST['min_order'] < 0 || !is_numeric($_POST['usage_limit']) || (int)$_POST['usage_limit'] < 1) {
+                    throw new InvalidArgumentException('Đơn tối thiểu và giới hạn lượt dùng phải là số hợp lệ.');
+                }
+                if ($category !== 'freeship') {
+                    if (!isset($_POST['value']) || !is_numeric($_POST['value']) || (float)$_POST['value'] <= 0) {
+                        throw new InvalidArgumentException('Giá trị giảm giá phải lớn hơn 0.');
+                    }
+                    if (($_POST['type'] ?? 'fixed') === 'percent') {
+                        if ((float)$_POST['value'] > 100) {
+                            throw new InvalidArgumentException('Mức giảm theo phần trăm không được vượt quá 100%.');
+                        }
+                        if (!isset($_POST['max_discount']) || !is_numeric($_POST['max_discount']) || (float)$_POST['max_discount'] <= 0) {
+                            throw new InvalidArgumentException('Voucher giảm theo phần trăm bắt buộc phải nhập Mức giảm tối đa (> 0 ₫).');
+                        }
+                    }
+                }
+                if (in_array($category, ['freeship', 'combined'], true) && ($_POST['free_ship_mode'] ?? 'all') === 'capped') {
+                    if (!isset($_POST['shipping_discount']) || !is_numeric($_POST['shipping_discount']) || (float)$_POST['shipping_discount'] <= 0) {
+                        throw new InvalidArgumentException('Vui lòng nhập số tiền giảm phí vận chuyển tối đa (> 0 ₫).');
+                    }
+                }
+                $startDateRaw = trim((string)($_POST['start_date'] ?? ''));
+                if ($startDateRaw !== '') {
+                    $sDate = DateTime::createFromFormat('Y-m-d', $startDateRaw);
+                    if (!$sDate || $sDate->format('Y-m-d') !== $startDateRaw) {
+                        throw new InvalidArgumentException('Ngày bắt đầu không hợp lệ.');
+                    }
                 }
                 $date = DateTime::createFromFormat('Y-m-d', (string)$_POST['expiry_date']);
                 if (!$date || $date->format('Y-m-d') !== $_POST['expiry_date']) {
                     throw new InvalidArgumentException('Ngày hết hạn không hợp lệ.');
                 }
+                if ($startDateRaw !== '' && $_POST['expiry_date'] < $startDateRaw) {
+                    throw new InvalidArgumentException('Ngày hết hạn phải lớn hơn hoặc bằng ngày bắt đầu.');
+                }
+                $isEdit = trim((string)($_POST['id'] ?? '')) !== '';
                 $this->model->saveCoupon($_POST);
-                $this->redirect('coupons', 'Đã tạo mã khuyến mãi.');
+                $this->redirect('coupons', $isEdit ? 'Đã cập nhật thông tin voucher.' : 'Đã tạo mã voucher mới.');
+                break;
+
+            case 'coupon_toggle_status':
+                $id = trim((string)($_POST['id'] ?? ''));
+                if ($id === '') {
+                    throw new InvalidArgumentException('Không xác định được voucher.');
+                }
+                $next = $this->model->toggleCouponStatus($id);
+                $this->redirect('coupons', $next === 'active' ? 'Đã bật kích hoạt voucher.' : 'Đã tạm tắt voucher.');
                 break;
 
             case 'coupon_delete':
@@ -456,9 +498,16 @@ class AdminController
                     'codFee', 'codFreeThreshold', 'codMaxAmount',
                     'bankName', 'bankAccount', 'bankOwner',
                     'sepayBankCode', 'sepayPrefix', 'sepayCompanyUrl',
+                    'googleClientId', 'facebookAppId', 'smsWebhookUrl',
                 ] as $key) {
                     if (array_key_exists($key, $_POST)) {
                         $settings[$key] = trim((string)$_POST[$key]);
+                    }
+                }
+                foreach (['googleClientSecret', 'facebookAppSecret', 'smsApiKey'] as $secretKey) {
+                    $incomingSecret = trim((string)($_POST[$secretKey] ?? ''));
+                    if ($incomingSecret !== '') {
+                        $settings[$secretKey] = $incomingSecret;
                     }
                 }
                 if (isset($_POST['codSettingsSubmitted'])) {

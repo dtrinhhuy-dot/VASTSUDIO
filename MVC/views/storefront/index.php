@@ -188,6 +188,52 @@ include __DIR__ . '/../partials/header.php';
                     </button>
                 </div>
             </div>
+            <?php
+            $homeCoupons = [];
+            try {
+                require_once __DIR__ . '/../../models/OrderService.php';
+                $todayHome = date('Y-m-d');
+                $homeCoupons = array_values(array_filter(
+                    (new OrderService(getDatabaseConnection()))->getActivePublicCoupons(),
+                    static function (array $cp) use ($todayHome): bool {
+                        if (($cp['status'] ?? 'active') !== 'active') return false;
+                        if (!empty($cp['startDate']) && $cp['startDate'] > $todayHome) return false;
+                        if (!empty($cp['expiryDate']) && $cp['expiryDate'] < $todayHome) return false;
+                        $lim = (int)($cp['usageLimit'] ?? 0);
+                        $use = (int)($cp['usageCount'] ?? 0);
+                        return $lim <= 0 || $use < $lim;
+                    }
+                ));
+            } catch (Throwable $e) {
+                $homeCoupons = [];
+            }
+            if ($homeCoupons):
+            ?>
+                <div style="margin-top:20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;">
+                    <?php foreach ($homeCoupons as $hc):
+                        $hcCat = (string)($hc['voucherCategory'] ?? 'discount');
+                        $hcBadge = $hcCat === 'freeship' ? 'Free Ship' : ($hcCat === 'combined' ? 'Giảm giá + Free Ship' : 'Giảm giá đơn');
+                    ?>
+                        <div style="background:rgba(255,255,255,0.06);border:1px dashed rgba(255,255,255,0.22);border-radius:10px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                            <div style="min-width:0;">
+                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                    <strong style="font-family:monospace;color:#f59e0b;font-size:0.95rem;"><?= htmlspecialchars((string)$hc['code'], ENT_QUOTES, 'UTF-8') ?></strong>
+                                    <span style="font-size:0.68rem;padding:2px 7px;border-radius:99px;background:rgba(245,158,11,0.18);color:#fde68a;"><?= htmlspecialchars($hcBadge, ENT_QUOTES, 'UTF-8') ?></span>
+                                </div>
+                                <div style="font-size:0.78rem;color:rgba(255,255,255,0.8);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="<?= htmlspecialchars((string)$hc['description'], ENT_QUOTES, 'UTF-8') ?>">
+                                    <?= htmlspecialchars((string)$hc['description'], ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                                <div style="font-size:0.7rem;color:rgba(255,255,255,0.58);margin-top:2px;">
+                                    Đơn tối thiểu <?= htmlspecialchars(formatVND($hc['minOrder']), ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                            </div>
+                            <button type="button" class="btn-copy-code" style="padding:6px 10px;font-size:0.75rem;flex-shrink:0;" onclick="Storefront.copyCoupon('<?= htmlspecialchars((string)$hc['code'], ENT_QUOTES, 'UTF-8') ?>')">
+                                Lấy mã
+                            </button>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
         </section>
     </div>
 

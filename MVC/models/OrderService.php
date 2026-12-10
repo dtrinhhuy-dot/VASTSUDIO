@@ -75,23 +75,20 @@ class OrderService
              ORDER BY featured DESC, created_at DESC"
         )->fetchAll();
 
-        $coupons = $this->db->query(
-            "SELECT id, code, description, type, value, min_order AS minOrder, usage_limit AS usageLimit,
-                    usage_count AS usageCount, expiry_date AS expiryDate, status
-             FROM coupons
-             WHERE status = 'active'
-             ORDER BY created_at DESC"
-        )->fetchAll();
-        foreach ($coupons as &$cp) {
-            $cp['value'] = (float)$cp['value'];
-            $cp['minOrder'] = (float)$cp['minOrder'];
-            $cp['usageLimit'] = (int)$cp['usageLimit'];
-            $cp['usageCount'] = (int)$cp['usageCount'];
-        }
-        unset($cp);
+        $coupons = $this->getActivePublicCoupons();
 
         $settings = $this->loadSettings();
-        unset($settings['sepayWebhookToken'], $settings['sepayApiToken'], $settings['sepayRequireAuth']);
+        unset(
+            $settings['sepayWebhookToken'],
+            $settings['sepayApiToken'],
+            $settings['sepayRequireAuth'],
+            $settings['googleClientId'],
+            $settings['googleClientSecret'],
+            $settings['facebookAppId'],
+            $settings['facebookAppSecret'],
+            $settings['smsWebhookUrl'],
+            $settings['smsApiKey']
+        );
         require_once __DIR__ . '/SepayService.php';
         $sepayPublic = (new SepayService($this->db))->getPublicConfig();
         $settings['sepay'] = $sepayPublic;
@@ -176,7 +173,44 @@ class OrderService
         ];
     }
 
-    public function validateCoupon(string $code, float $subtotal): array
+    public function getActivePublicCoupons(): array
+    {
+        $rows = $this->db->query(
+            "SELECT id, code, description, voucher_category, type, value, max_discount, shipping_discount,
+                    min_order, usage_limit, usage_count, per_user_limit, start_date, expiry_date, status
+             FROM coupons
+             WHERE status = 'active'
+             ORDER BY created_at DESC"
+        )->fetchAll();
+        return array_map([self::class, 'formatCouponForClient'], $rows);
+    }
+
+    public static function formatCouponForClient(array $coupon): array
+    {
+        $category = (string)($coupon['voucher_category'] ?? $coupon['voucherCategory'] ?? 'discount');
+        if (!in_array($category, ['discount', 'freeship', 'combined'], true)) {
+            $category = 'discount';
+        }
+        return [
+            'id' => (string)$coupon['id'],
+            'code' => strtoupper((string)$coupon['code']),
+            'description' => (string)($coupon['description'] ?? ''),
+            'voucherCategory' => $category,
+            'type' => (string)($coupon['type'] ?? 'fixed'),
+            'value' => (float)($coupon['value'] ?? 0),
+            'maxDiscount' => isset($coupon['max_discount']) && $coupon['max_discount'] !== null ? (float)$coupon['max_discount'] : null,
+            'shippingDiscount' => isset($coupon['shipping_discount']) && $coupon['shipping_discount'] !== null ? (float)$coupon['shipping_discount'] : null,
+            'minOrder' => (float)($coupon['min_order'] ?? 0),
+            'usageLimit' => (int)($coupon['usage_limit'] ?? 0),
+            'usageCount' => (int)($coupon['usage_count'] ?? 0),
+            'perUserLimit' => (int)($coupon['per_user_limit'] ?? 1),
+            'startDate' => !empty($coupon['start_date']) ? (string)$coupon['start_date'] : null,
+            'expiryDate' => !empty($coupon['expiry_date']) ? (string)$coupon['expiry_date'] : null,
+            'status' => (string)($coupon['status'] ?? 'active'),
+        ];
+    }
+
+    public function validateCoupon(string $code, float $subtotal, float $shippingFee = 0.0, ?int $userId = null): array
     {
         $cleanCode = strtoupper(trim($code));
         if ($cleanCode === '') {
@@ -187,17 +221,40 @@ class OrderService
         $stmt->execute(['code' => $cleanCode]);
         $coupon = $stmt->fetch();
         if (!$coupon) {
-            return ['valid' => false, 'message' => 'Mã giảm giá không tồn tại hoặc đã ngừng áp dụng.'];
+            return ['valid' => false, 'message' => 'Mã voucher không tồn tại hoặc đã ngừng áp dụng.'];
         }
 
-        if (!empty($coupon['expiry_date']) && $coupon['expiry_date'] < date('Y-m-d')) {
-            return ['valid' => false, 'message' => 'Mã giảm giá này đã hết hạn sử dụng.'];
+        $today = date('Y-m-d');
+        if (!empty($coupon['start_date']) && $coupon['start_date'] > $today) {
+            return [
+                'valid' => false,
+                'message' => 'Mã ' . $coupon['code'] . ' chỉ bắt đầu áp dụng từ ngày ' . date('d/m/Y', strtotime((string)$coupon['start_date'])) . '.',
+            ];
+        }
+        if (!empty($coupon['expiry_date']) && $coupon['expiry_date'] < $today) {
+            return ['valid' => false, 'message' => 'Mã voucher này đã hết hạn sử dụng.'];
         }
         $limit = (int)($coupon['usage_limit'] ?? 0);
         $used = (int)($coupon['usage_count'] ?? 0);
         if ($limit > 0 && $used >= $limit) {
-            return ['valid' => false, 'message' => 'Mã giảm giá này đã hết lượt sử dụng.'];
+            return ['valid' => false, 'message' => 'Mã voucher này đã hết lượt sử dụng.'];
         }
+
+        $perUserLimit = (int)($coupon['per_user_limit'] ?? 1);
+        if ($perUserLimit > 0 && $userId !== null && $userId > 0) {
+            $userUsedStmt = $this->db->prepare(
+                "SELECT COUNT(*) FROM orders
+                 WHERE user_id = :uid AND UPPER(coupon_code) = :code AND current_status <> 'cancelled'"
+            );
+            $userUsedStmt->execute(['uid' => $userId, 'code' => $cleanCode]);
+            if ((int)$userUsedStmt->fetchColumn() >= $perUserLimit) {
+                return [
+                    'valid' => false,
+                    'message' => "Bạn đã dùng hết {$perUserLimit} lượt cho mã {$coupon['code']}.",
+                ];
+            }
+        }
+
         $minOrder = (float)($coupon['min_order'] ?? 0);
         if ($subtotal < $minOrder) {
             return [
@@ -206,22 +263,56 @@ class OrderService
             ];
         }
 
-        $discount = $coupon['type'] === 'percent'
-            ? round($subtotal * ((float)$coupon['value'] / 100))
-            : (float)$coupon['value'];
-        $discount = min($subtotal, max(0, $discount));
+        $category = (string)($coupon['voucher_category'] ?? 'discount');
+        if (!in_array($category, ['discount', 'freeship', 'combined'], true)) {
+            $category = 'discount';
+        }
+
+        $discount = 0.0;
+        if (in_array($category, ['discount', 'combined'], true)) {
+            $discount = ($coupon['type'] ?? 'fixed') === 'percent'
+                ? round($subtotal * ((float)$coupon['value'] / 100))
+                : (float)$coupon['value'];
+            $maxDiscount = isset($coupon['max_discount']) && $coupon['max_discount'] !== null ? (float)$coupon['max_discount'] : 0.0;
+            if ($maxDiscount > 0) {
+                $discount = min($discount, $maxDiscount);
+            }
+            $discount = min($subtotal, max(0.0, $discount));
+        }
+
+        $shippingDiscount = 0.0;
+        if (in_array($category, ['freeship', 'combined'], true) && $shippingFee > 0) {
+            $shipCap = isset($coupon['shipping_discount']) && $coupon['shipping_discount'] !== null ? (float)$coupon['shipping_discount'] : 0.0;
+            $shippingDiscount = $shipCap > 0 ? min($shippingFee, $shipCap) : $shippingFee;
+        }
 
         return [
             'valid' => true,
-            'coupon' => [
-                'id' => $coupon['id'],
-                'code' => $coupon['code'],
-                'type' => $coupon['type'],
-                'value' => (float)$coupon['value'],
-                'minOrder' => $minOrder,
-            ],
+            'coupon' => self::formatCouponForClient($coupon),
             'discount' => $discount,
+            'shippingDiscount' => $shippingDiscount,
+            'totalSaving' => $discount + $shippingDiscount,
         ];
+    }
+
+    public static function syncCouponUsageOnPaid(PDO $db, int $orderId): void
+    {
+        $claim = $db->prepare(
+            "UPDATE orders
+             SET coupon_usage_counted = 1
+             WHERE id = :oid AND coupon_usage_counted = 0 AND coupon_code IS NOT NULL AND coupon_code <> ''"
+        );
+        $claim->execute(['oid' => $orderId]);
+        if ($claim->rowCount() !== 1) {
+            return;
+        }
+        $stmt = $db->prepare('SELECT coupon_code FROM orders WHERE id = :oid LIMIT 1');
+        $stmt->execute(['oid' => $orderId]);
+        $code = strtoupper(trim((string)$stmt->fetchColumn()));
+        if ($code !== '') {
+            $db->prepare('UPDATE coupons SET usage_count = usage_count + 1 WHERE UPPER(code) = :code')
+                ->execute(['code' => $code]);
+        }
     }
 
     public function createOrderFromCheckout(array $input, ?int $sessionUserId = null): array
@@ -343,22 +434,27 @@ class OrderService
             $freeShipThreshold = $shipCodCfg['freeShippingThreshold'];
             $defaultShipFee = $shipCodCfg['defaultShippingFee'];
             $expressShipFee = $shipCodCfg['expressShippingFee'];
-            $shippingFee = $shippingType === 'express'
+            $rawShippingFee = $shippingType === 'express'
                 ? $expressShipFee
                 : (($subtotal >= $freeShipThreshold || $subtotal <= 0) ? 0.0 : $defaultShipFee);
 
             $discount = 0.0;
+            $shippingDiscount = 0.0;
             $appliedCouponCode = null;
+            $appliedVoucherType = null;
             if ($couponCode !== '') {
-                $cpRes = $this->validateCoupon($couponCode, $subtotal);
+                $lockCouponStmt = $this->db->prepare('SELECT id FROM coupons WHERE UPPER(code) = :code FOR UPDATE');
+                $lockCouponStmt->execute(['code' => $couponCode]);
+                $cpRes = $this->validateCoupon($couponCode, $subtotal, $rawShippingFee, $userId);
                 if (!$cpRes['valid']) {
                     throw new InvalidArgumentException($cpRes['message']);
                 }
                 $discount = (float)$cpRes['discount'];
+                $shippingDiscount = (float)$cpRes['shippingDiscount'];
                 $appliedCouponCode = (string)$cpRes['coupon']['code'];
-                $this->db->prepare('UPDATE coupons SET usage_count = usage_count + 1 WHERE code = :code')
-                    ->execute(['code' => $appliedCouponCode]);
+                $appliedVoucherType = (string)$cpRes['coupon']['voucherCategory'];
             }
+            $shippingFee = max(0.0, $rawShippingFee - $shippingDiscount);
 
             $codFee = 0.0;
             $codStatus = null;
@@ -380,12 +476,12 @@ class OrderService
             $insertOrder = $this->db->prepare(
                 "INSERT INTO orders
                  (user_id, customer_name, customer_phone, customer_email, order_code, subtotal, shipping_fee,
-                  discount_amount, coupon_code, total_amount, current_status, shipping_address, shipping_method,
-                  cod_fee, cod_status, note, stock_deducted)
+                  discount_amount, shipping_discount, coupon_code, voucher_type, coupon_usage_counted, total_amount,
+                  current_status, shipping_address, shipping_method, cod_fee, cod_status, note, stock_deducted)
                  VALUES
                  (:user_id, :customer_name, :customer_phone, :customer_email, :order_code, :subtotal, :shipping_fee,
-                  :discount_amount, :coupon_code, :total_amount, :current_status, :shipping_address, :shipping_method,
-                  :cod_fee, :cod_status, :note, 1)"
+                  :discount_amount, :shipping_discount, :coupon_code, :voucher_type, 0, :total_amount,
+                  :current_status, :shipping_address, :shipping_method, :cod_fee, :cod_status, :note, 1)"
             );
             $insertOrder->execute([
                 'user_id' => $userId,
@@ -396,7 +492,9 @@ class OrderService
                 'subtotal' => $subtotal,
                 'shipping_fee' => $shippingFee,
                 'discount_amount' => $discount,
+                'shipping_discount' => $shippingDiscount,
                 'coupon_code' => $appliedCouponCode,
+                'voucher_type' => $appliedVoucherType,
                 'total_amount' => $grandTotal,
                 'current_status' => OrderWorkflow::STATUS_PENDING,
                 'shipping_address' => $shippingAddress,
@@ -609,6 +707,8 @@ class OrderService
             'shipping_method' => (string)($row['shipping_method'] ?? 'Giao Tiêu Chuẩn (2-3 ngày)'),
             'subtotal' => $subtotal,
             'shipping_fee' => (float)($row['shipping_fee'] ?? 0),
+            'shipping_discount' => (float)($row['shipping_discount'] ?? 0),
+            'raw_shipping_fee' => (float)($row['shipping_fee'] ?? 0) + (float)($row['shipping_discount'] ?? 0),
             'cod_fee' => (float)($row['cod_fee'] ?? 0),
             'cod_status' => $row['cod_status'] ?? null,
             'cod_collected_amount' => (float)($row['cod_collected_amount'] ?? 0),
@@ -618,6 +718,8 @@ class OrderService
             'cod_collected_at' => $row['cod_collected_at'] ?? null,
             'discount' => (float)($row['discount_amount'] ?? 0),
             'coupon_code' => $row['coupon_code'] ?? null,
+            'voucher_type' => $row['voucher_type'] ?? null,
+            'coupon_usage_counted' => (int)($row['coupon_usage_counted'] ?? 0),
             'total' => (float)$row['total_amount'],
             'refunded_amount' => (float)($row['refunded_amount'] ?? 0),
             'payment_method' => (string)($row['payment_method'] ?? 'COD'),
@@ -820,6 +922,7 @@ class OrderService
             if ($updated->rowCount() !== 1) {
                 throw new InvalidArgumentException('Trạng thái giao dịch đã thay đổi. Vui lòng tải lại trang.');
             }
+            self::syncCouponUsageOnPaid($this->db, (int)$order['id']);
 
             $auditNote = 'Admin xác nhận đã nhận thanh toán: ' . trim($adminName);
             if ($note !== '') {
@@ -1132,38 +1235,7 @@ class OrderService
                 throw new InvalidArgumentException('Chỉ có thể xác nhận nhận hàng khi đơn đã Giao hàng thành công.');
             }
 
-            $this->db->prepare(
-                "UPDATE orders
-                 SET current_status = :status,
-                     customer_confirmed_at = COALESCE(customer_confirmed_at, NOW()),
-                     cod_status = IF(cod_status IS NOT NULL, 'collected', cod_status),
-                     cod_collected_amount = IF(cod_status IS NOT NULL AND cod_collected_amount = 0, total_amount, cod_collected_amount),
-                     cod_collected_at = IF(cod_status IS NOT NULL AND cod_collected_at IS NULL, NOW(), cod_collected_at)
-                 WHERE id = :id"
-            )->execute([
-                'status' => OrderWorkflow::STATUS_COMPLETED,
-                'id' => (int)$order['id'],
-            ]);
-
-            $pendingPayStmt = $this->db->prepare(
-                "SELECT id FROM payments WHERE order_id = :oid AND status = 'pending' ORDER BY id DESC"
-            );
-            $pendingPayStmt->execute(['oid' => (int)$order['id']]);
-            $pendingPayIds = $pendingPayStmt->fetchAll(PDO::FETCH_COLUMN);
-
-            $this->db->prepare(
-                "UPDATE payments SET status = 'paid', updated_at = NOW() WHERE order_id = :oid AND status = 'pending'"
-            )->execute(['oid' => (int)$order['id']]);
-
-            if ($pendingPayIds) {
-                $histPayStmt = $this->db->prepare(
-                    "INSERT INTO payment_status_history (payment_id, status, gateway_response)
-                     VALUES (:pid, 'paid', 'Khách xác nhận nhận hàng (COD)')"
-                );
-                foreach ($pendingPayIds as $pid) {
-                    $histPayStmt->execute(['pid' => (int)$pid]);
-                }
-            }
+            $this->completeDeliveredOrder((int)$order['id'], 'Khách xác nhận nhận hàng (COD)', true);
             $customerName = (string)($order['customer_name'] ?: 'Khách hàng');
             $this->logStatusHistory(
                 (int)$order['id'],
@@ -1533,35 +1605,44 @@ class OrderService
                 'id' => (int)$req['id'],
             ]);
 
-            $confStmt = $this->db->prepare('SELECT customer_confirmed_at FROM orders WHERE id = :oid LIMIT 1');
-            $confStmt->execute(['oid' => (int)$req['order_id']]);
-            $hasCustomerConfirmed = trim((string)$confStmt->fetchColumn()) !== '';
-            $restoreStatus = $hasCustomerConfirmed ? OrderWorkflow::STATUS_COMPLETED : OrderWorkflow::STATUS_AWAITING_CONFIRMATION;
+            $orderId = (int)$req['order_id'];
+            $ordStmt = $this->db->prepare(
+                "SELECT o.order_code,
+                        (SELECT pm.code FROM payments p JOIN payment_methods pm ON pm.id = p.payment_method_id WHERE p.order_id = o.id ORDER BY p.id DESC LIMIT 1) AS pay_code
+                 FROM orders o WHERE o.id = :oid LIMIT 1"
+            );
+            $ordStmt->execute(['oid' => $orderId]);
+            $ordRow = $ordStmt->fetch() ?: [];
+            $orderCode = (string)($ordRow['order_code'] ?? '');
+            $restoreStatus = OrderWorkflow::STATUS_COMPLETED;
+            $isCod = strtolower((string)($ordRow['pay_code'] ?? '')) === 'cod';
 
-            $this->db->prepare(
-                'UPDATE orders SET current_status = :status WHERE id = :oid'
-            )->execute([
-                'status' => $restoreStatus,
-                'oid' => (int)$req['order_id'],
-            ]);
+            $this->completeDeliveredOrder(
+                $orderId,
+                "Đơn COD hoàn tất (từ chối đổi trả {$returnCode})",
+                $isCod
+            );
 
             $this->logStatusHistory(
-                (int)$req['order_id'],
+                $orderId,
                 OrderWorkflow::STATUS_RETURN_REQUESTED,
                 $restoreStatus,
-                "Admin từ chối đổi trả {$returnCode}: {$rejectReason}",
+                "Admin từ chối đổi trả {$returnCode} (đơn giữ trạng thái Hoàn tất vì đã giao): {$rejectReason}",
                 'admin',
                 $adminId,
                 $adminName
             );
 
+            $orderLink = $orderCode !== ''
+                ? ('auth.php?detail_order=' . rawurlencode($orderCode) . '#order-card-' . rawurlencode($orderCode))
+                : 'auth.php';
             $this->createNotification(
                 (int)$req['user_id'],
                 'customer',
-                (int)$req['order_id'],
-                "Yêu cầu đổi trả {$returnCode} bị từ chối",
-                "Lý do từ chối: {$rejectReason}",
-                'auth.php'
+                $orderId,
+                "Yêu cầu đổi trả {$returnCode}" . ($orderCode !== '' ? " (#{$orderCode})" : '') . ' bị từ chối',
+                ($orderCode !== '' ? "Đơn hàng #{$orderCode} vẫn giữ trạng thái Hoàn tất vì đã giao thành công. " : '') . "Lý do từ chối: {$rejectReason}",
+                $orderLink
             );
 
             $this->db->commit();
@@ -2219,6 +2300,48 @@ class OrderService
         return (int)$this->db->lastInsertId();
     }
 
+    private function completeDeliveredOrder(int $orderId, string $paymentHistoryNote, bool $settlePendingPayments): void
+    {
+        $this->db->prepare(
+            "UPDATE orders
+             SET current_status = :status,
+                 customer_confirmed_at = COALESCE(customer_confirmed_at, NOW()),
+                 cod_status = IF(cod_status IS NOT NULL, 'collected', cod_status),
+                 cod_collected_amount = IF(cod_status IS NOT NULL AND cod_collected_amount = 0, total_amount, cod_collected_amount),
+                 cod_collected_at = IF(cod_status IS NOT NULL AND cod_collected_at IS NULL, NOW(), cod_collected_at)
+             WHERE id = :id"
+        )->execute([
+            'status' => OrderWorkflow::STATUS_COMPLETED,
+            'id' => $orderId,
+        ]);
+
+        if (!$settlePendingPayments) {
+            return;
+        }
+
+        $pendingPayStmt = $this->db->prepare(
+            "SELECT id FROM payments WHERE order_id = :oid AND status = 'pending' ORDER BY id DESC"
+        );
+        $pendingPayStmt->execute(['oid' => $orderId]);
+        $pendingPayIds = $pendingPayStmt->fetchAll(PDO::FETCH_COLUMN);
+        if (!$pendingPayIds) {
+            return;
+        }
+
+        $this->db->prepare(
+            "UPDATE payments SET status = 'paid', updated_at = NOW() WHERE order_id = :oid AND status = 'pending'"
+        )->execute(['oid' => $orderId]);
+        self::syncCouponUsageOnPaid($this->db, $orderId);
+
+        $histPayStmt = $this->db->prepare(
+            "INSERT INTO payment_status_history (payment_id, status, gateway_response)
+             VALUES (:pid, 'paid', :note)"
+        );
+        foreach ($pendingPayIds as $pid) {
+            $histPayStmt->execute(['pid' => (int)$pid, 'note' => $paymentHistoryNote]);
+        }
+    }
+
     private function createNotification(
         ?int $userId,
         string $role,
@@ -2468,6 +2591,7 @@ class OrderService
                 )->execute(['oid' => $oid, 'pmid' => $pmId, 'amt' => $finalAmount, 'tcode' => $txCode]);
                 $pid = (int)$this->db->lastInsertId();
             }
+            self::syncCouponUsageOnPaid($this->db, $oid);
 
             $auditMsg = "Admin ({$adminName}) đã xác nhận thu đủ tiền COD " . $this->money($finalAmount) . ($note !== '' ? " — {$note}" : '');
             $this->db->prepare(

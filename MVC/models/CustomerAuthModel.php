@@ -174,7 +174,8 @@ class CustomerAuthModel
         if ($this->legacySchema) {
             $statement = $this->db->prepare(
                 "SELECT id, email, COALESCE(NULLIF(full_name, ''), email) AS name,
-                        COALESCE(phone, '') AS phone, DATE(created_at) AS joined_at
+                        COALESCE(phone, '') AS phone, DATE(created_at) AS joined_at,
+                        google_id, facebook_id, avatar_url, phone_verified, auth_provider
                  FROM users
                  WHERE id = :id AND role = 'customer' AND is_active = 1
                  LIMIT 1"
@@ -219,12 +220,18 @@ class CustomerAuthModel
                 'orders_count' => (int)$stats['orders_count'],
                 'total_spent' => (float)$stats['total_spent'],
                 'joined_at' => $user['joined_at'] ?? date('Y-m-d'),
+                'google_id' => $user['google_id'] ?? null,
+                'facebook_id' => $user['facebook_id'] ?? null,
+                'avatar_url' => $user['avatar_url'] ?? null,
+                'phone_verified' => !empty($user['phone_verified']),
+                'auth_provider' => (string)($user['auth_provider'] ?? 'local'),
             ];
         }
 
         $statement = $this->db->prepare(
             "SELECT u.id, u.email, u.name, DATE(u.created_at) AS joined_at,
-                    c.id AS customer_id, COALESCE(c.phone, '') AS phone,
+                    u.google_id, u.facebook_id, u.avatar_url, u.phone_verified, u.auth_provider,
+                    c.id AS customer_id, COALESCE(c.phone, COALESCE(u.phone, '')) AS phone,
                     COALESCE(c.address, '') AS address, COALESCE(c.tier, 'Standard') AS tier
              FROM users u
              LEFT JOIN customers c ON LOWER(c.email) = LOWER(u.email)
@@ -263,6 +270,11 @@ class CustomerAuthModel
             'orders_count' => (int)$stats['orders_count'],
             'total_spent' => (float)$stats['total_spent'],
             'joined_at' => $user['joined_at'] ?? date('Y-m-d'),
+            'google_id' => $user['google_id'] ?? null,
+            'facebook_id' => $user['facebook_id'] ?? null,
+            'avatar_url' => $user['avatar_url'] ?? null,
+            'phone_verified' => !empty($user['phone_verified']),
+            'auth_provider' => (string)($user['auth_provider'] ?? 'local'),
         ];
     }
 
@@ -323,6 +335,220 @@ class CustomerAuthModel
         return $orders;
     }
 
+    public function authenticateOrRegisterOAuth(string $provider, string $providerId, string $email, string $name, string $avatarUrl = ''): array
+    {
+        if (!in_array($provider, ['google', 'facebook'], true) || trim($providerId) === '') {
+            throw new InvalidArgumentException('Thông tin tài khoản liên kết không hợp lệ.');
+        }
+
+        $col = $provider === 'google' ? 'google_id' : 'facebook_id';
+        $providerId = trim($providerId);
+        $cleanEmail = strtolower(trim($email));
+        $cleanName = trim($name) !== '' ? trim($name) : ('Thành viên ' . ucfirst($provider));
+        $avatarUrl = trim($avatarUrl);
+
+        $stmt = $this->db->prepare("SELECT id, role, avatar_url FROM users WHERE {$col} = :pid LIMIT 1");
+        $stmt->execute(['pid' => $providerId]);
+        $existingByPid = $stmt->fetch();
+        if ($existingByPid) {
+            if ((string)$existingByPid['role'] !== 'customer') {
+                throw new InvalidArgumentException('Tài khoản này không thuộc nhóm khách hàng.');
+            }
+            if ($avatarUrl !== '' && empty($existingByPid['avatar_url'])) {
+                $this->db->prepare('UPDATE users SET avatar_url = :av WHERE id = :id')
+                    ->execute(['av' => $avatarUrl, 'id' => (int)$existingByPid['id']]);
+            }
+            return $this->getProfile((int)$existingByPid['id']) ?? throw new RuntimeException('Không đọc được hồ sơ tài khoản.');
+        }
+
+        if ($cleanEmail !== '' && filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+            $emailStmt = $this->db->prepare("SELECT id, role, avatar_url FROM users WHERE LOWER(email) = :email LIMIT 1");
+            $emailStmt->execute(['email' => $cleanEmail]);
+            $existingByEmail = $emailStmt->fetch();
+            if ($existingByEmail) {
+                if ((string)$existingByEmail['role'] !== 'customer') {
+                    throw new InvalidArgumentException('Email này đã được sử dụng cho tài khoản quản trị.');
+                }
+                $this->db->prepare(
+                    "UPDATE users SET {$col} = :pid, avatar_url = COALESCE(NULLIF(avatar_url, ''), :av) WHERE id = :id"
+                )->execute([
+                    'pid' => $providerId,
+                    'av' => $avatarUrl !== '' ? $avatarUrl : null,
+                    'id' => (int)$existingByEmail['id'],
+                ]);
+                return $this->getProfile((int)$existingByEmail['id']) ?? throw new RuntimeException('Không đọc được hồ sơ tài khoản.');
+            }
+        }
+
+        $finalEmail = ($cleanEmail !== '' && filter_var($cleanEmail, FILTER_VALIDATE_EMAIL))
+            ? $cleanEmail
+            : ($provider . '_' . preg_replace('/[^a-zA-Z0-9_-]/', '', $providerId) . '@member.vaststudio.local');
+
+        return $this->insertSocialOrPhoneCustomer($cleanName, $finalEmail, '', $provider, [
+            $col => $providerId,
+            'avatar_url' => $avatarUrl !== '' ? $avatarUrl : null,
+            'phone_verified' => 0,
+        ]);
+    }
+
+    public function linkOAuthProvider(int $userId, string $provider, string $providerId, string $avatarUrl = ''): array
+    {
+        if (!in_array($provider, ['google', 'facebook'], true) || trim($providerId) === '') {
+            throw new InvalidArgumentException('Thông tin liên kết không hợp lệ.');
+        }
+        $col = $provider === 'google' ? 'google_id' : 'facebook_id';
+        $providerId = trim($providerId);
+
+        $dup = $this->db->prepare("SELECT id FROM users WHERE {$col} = :pid AND id <> :uid LIMIT 1");
+        $dup->execute(['pid' => $providerId, 'uid' => $userId]);
+        if ($dup->fetchColumn()) {
+            throw new InvalidArgumentException('Tài khoản ' . ucfirst($provider) . ' này đã được liên kết với thành viên khác.');
+        }
+
+        $this->db->prepare(
+            "UPDATE users SET {$col} = :pid, avatar_url = COALESCE(NULLIF(avatar_url, ''), :av) WHERE id = :uid AND role = 'customer'"
+        )->execute([
+            'pid' => $providerId,
+            'av' => trim($avatarUrl) !== '' ? trim($avatarUrl) : null,
+            'uid' => $userId,
+        ]);
+
+        return $this->getProfile($userId) ?? throw new RuntimeException('Không tìm thấy tài khoản.');
+    }
+
+    public function unlinkOAuthProvider(int $userId, string $provider): array
+    {
+        if (!in_array($provider, ['google', 'facebook'], true)) {
+            throw new InvalidArgumentException('Nhà cung cấp không hợp lệ.');
+        }
+        $profile = $this->getProfile($userId);
+        if (!$profile) {
+            throw new InvalidArgumentException('Không tìm thấy tài khoản.');
+        }
+
+        $col = $provider === 'google' ? 'google_id' : 'facebook_id';
+        $otherLinked = $provider === 'google' ? !empty($profile['facebook_id']) : !empty($profile['google_id']);
+        $hasRealEmail = !str_ends_with(strtolower((string)$profile['email']), '@member.vaststudio.local');
+        $hasLocalLogin = ($profile['auth_provider'] ?? 'local') === 'local' || !empty($profile['phone_verified']);
+
+        if (!$otherLinked && !$hasLocalLogin && !$hasRealEmail) {
+            throw new InvalidArgumentException('Cần giữ ít nhất 1 phương thức đăng nhập (liên kết thêm SĐT hoặc mạng xã hội khác) trước khi gỡ ' . ucfirst($provider) . '.');
+        }
+
+        $this->db->prepare("UPDATE users SET {$col} = NULL WHERE id = :uid AND role = 'customer'")
+            ->execute(['uid' => $userId]);
+
+        return $this->getProfile($userId) ?? $profile;
+    }
+
+    public function authenticateOrRegisterByPhone(string $rawPhone, string $name = ''): array
+    {
+        $phone = $this->normalizePhone($rawPhone);
+        if (!$this->isValidPhone($phone)) {
+            throw new InvalidArgumentException('Số điện thoại không hợp lệ (cần 10–11 chữ số, bắt đầu bằng 0).');
+        }
+
+        $stmt = $this->db->prepare(
+            "SELECT id, role FROM users
+             WHERE REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), ' ', ''), '.', ''), '-', '') = :phone
+             LIMIT 1"
+        );
+        $stmt->execute(['phone' => $phone]);
+        $existing = $stmt->fetch();
+        if ($existing) {
+            if ((string)$existing['role'] !== 'customer') {
+                throw new InvalidArgumentException('Số điện thoại này thuộc tài khoản quản trị.');
+            }
+            $this->db->prepare('UPDATE users SET phone = :phone, phone_verified = 1 WHERE id = :id')
+                ->execute(['phone' => $phone, 'id' => (int)$existing['id']]);
+            return $this->getProfile((int)$existing['id']) ?? throw new RuntimeException('Không đọc được hồ sơ tài khoản.');
+        }
+
+        $displayName = trim($name);
+        if ($displayName === '' || mb_strlen($displayName) < 2) {
+            $displayName = 'Thành viên ' . substr($phone, -4);
+        }
+        $syntheticEmail = 'phone_' . $phone . '@member.vaststudio.local';
+
+        return $this->insertSocialOrPhoneCustomer($displayName, $syntheticEmail, $phone, 'phone', [
+            'phone_verified' => 1,
+        ]);
+    }
+
+    public function markPhoneVerified(int $userId, string $rawPhone): array
+    {
+        $phone = $this->normalizePhone($rawPhone);
+        if (!$this->isValidPhone($phone)) {
+            throw new InvalidArgumentException('Số điện thoại không hợp lệ.');
+        }
+
+        $dup = $this->db->prepare(
+            "SELECT id FROM users
+             WHERE id <> :uid
+               AND REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), ' ', ''), '.', ''), '-', '') = :phone
+             LIMIT 1"
+        );
+        $dup->execute(['uid' => $userId, 'phone' => $phone]);
+        if ($dup->fetchColumn()) {
+            throw new InvalidArgumentException('Số điện thoại này đã được liên kết với tài khoản khác.');
+        }
+
+        $this->db->prepare('UPDATE users SET phone = :phone, phone_verified = 1 WHERE id = :uid AND role = \'customer\'')
+            ->execute(['phone' => $phone, 'uid' => $userId]);
+
+        $profile = $this->getProfile($userId);
+        if ($profile && $this->hasCustomersTable) {
+            $this->upsertCustomerRecord($userId, (string)$profile['name'], (string)$profile['email'], $phone, (string)($profile['address'] ?: $profile['city']));
+        }
+        return $profile ?? throw new RuntimeException('Không tìm thấy tài khoản.');
+    }
+
+    private function insertSocialOrPhoneCustomer(string $name, string $email, string $phone, string $provider, array $extra): array
+    {
+        $hash = password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT);
+        $this->db->beginTransaction();
+        try {
+            if ($this->legacySchema) {
+                $stmt = $this->db->prepare(
+                    "INSERT INTO users
+                     (email, password_hash, full_name, phone, google_id, facebook_id, avatar_url, phone_verified, auth_provider, role, is_active)
+                     VALUES
+                     (:email, :hash, :name, :phone, :gid, :fid, :av, :pver, :prov, 'customer', 1)"
+                );
+            } else {
+                $stmt = $this->db->prepare(
+                    "INSERT INTO users
+                     (email, password_hash, name, phone, google_id, facebook_id, avatar_url, phone_verified, auth_provider, role)
+                     VALUES
+                     (:email, :hash, :name, :phone, :gid, :fid, :av, :pver, :prov, 'customer')"
+                );
+            }
+            $stmt->execute([
+                'email' => strtolower($email),
+                'hash' => $hash,
+                'name' => $name,
+                'phone' => $phone !== '' ? $phone : null,
+                'gid' => $extra['google_id'] ?? null,
+                'fid' => $extra['facebook_id'] ?? null,
+                'av' => $extra['avatar_url'] ?? null,
+                'pver' => (int)($extra['phone_verified'] ?? 0),
+                'prov' => $provider,
+            ]);
+            $userId = (int)$this->db->lastInsertId();
+            if ($this->hasCustomersTable) {
+                $this->upsertCustomerRecord($userId, $name, $email, $phone, 'Hà Nội');
+            }
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+
+        return $this->getProfile($userId) ?? throw new RuntimeException('Không thể tạo hồ sơ tài khoản.');
+    }
+
     public function updateProfile(int $userId, array $input): array
     {
         $existing = $this->getProfile($userId);
@@ -331,32 +557,62 @@ class CustomerAuthModel
         }
 
         $name = trim((string)($input['name'] ?? ''));
-        $phone = $this->normalizePhone((string)($input['phone'] ?? ''));
+        $rawPhone = trim((string)($input['phone'] ?? ''));
+        $phone = $this->normalizePhone($rawPhone);
         $city = trim((string)($input['city'] ?? ''));
+        $newEmail = strtolower(trim((string)($input['email'] ?? '')));
 
         if ($name === '' || mb_strlen($name) < 2) {
             throw new InvalidArgumentException('Vui lòng nhập họ và tên hợp lệ.');
         }
-        if (!$this->isValidPhone($phone)) {
+        if ($phone !== '' && !$this->isValidPhone($phone)) {
             throw new InvalidArgumentException('Số điện thoại không hợp lệ (cần 10–11 chữ số, bắt đầu bằng 0).');
+        }
+        if ($phone === '' && !empty($existing['phone'])) {
+            $phone = (string)$existing['phone'];
+        }
+
+        $finalEmail = (string)$existing['email'];
+        $canUpdateEmail = str_ends_with(strtolower($finalEmail), '@member.vaststudio.local');
+        if ($canUpdateEmail && $newEmail !== '' && $newEmail !== strtolower($finalEmail)) {
+            if (!filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
+                throw new InvalidArgumentException('Địa chỉ email không hợp lệ.');
+            }
+            $eDup = $this->db->prepare('SELECT id FROM users WHERE LOWER(email) = :em AND id <> :id LIMIT 1');
+            $eDup->execute(['em' => $newEmail, 'id' => $userId]);
+            if ($eDup->fetchColumn()) {
+                throw new InvalidArgumentException('Email này đã được đăng ký cho tài khoản khác.');
+            }
+            $finalEmail = $newEmail;
         }
 
         if ($this->legacySchema) {
-            $phoneCheck = $this->db->prepare(
-                "SELECT id FROM users
-                 WHERE id <> :id
-                   AND REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), ' ', ''), '.', ''), '-', '') = :phone
-                 LIMIT 1"
-            );
-            $phoneCheck->execute(['id' => $userId, 'phone' => $phone]);
-            if ($phoneCheck->fetchColumn()) {
-                throw new InvalidArgumentException('Số điện thoại này đang được sử dụng bởi tài khoản khác.');
+            if ($phone !== '') {
+                $phoneCheck = $this->db->prepare(
+                    "SELECT id FROM users
+                     WHERE id <> :id
+                       AND REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), ' ', ''), '.', ''), '-', '') = :phone
+                     LIMIT 1"
+                );
+                $phoneCheck->execute(['id' => $userId, 'phone' => $phone]);
+                if ($phoneCheck->fetchColumn()) {
+                    throw new InvalidArgumentException('Số điện thoại này đang được sử dụng bởi tài khoản khác.');
+                }
             }
-
-            $stmt = $this->db->prepare('UPDATE users SET full_name = :name, phone = :phone WHERE id = :id');
-            $stmt->execute(['name' => $name, 'phone' => $phone, 'id' => $userId]);
+            $phoneChanged = $phone !== $this->normalizePhone((string)$existing['phone']);
+            $stmt = $this->db->prepare(
+                'UPDATE users SET full_name = :name, phone = :phone, email = :email,
+                 phone_verified = IF(:pchanged = 1, 0, phone_verified) WHERE id = :id'
+            );
+            $stmt->execute([
+                'name' => $name,
+                'phone' => $phone !== '' ? $phone : null,
+                'email' => $finalEmail,
+                'pchanged' => $phoneChanged ? 1 : 0,
+                'id' => $userId,
+            ]);
         } else {
-            if ($this->hasCustomersTable) {
+            if ($phone !== '' && $this->hasCustomersTable) {
                 $phoneCheck = $this->db->prepare(
                     "SELECT id FROM customers
                      WHERE LOWER(email) <> :email
@@ -368,12 +624,12 @@ class CustomerAuthModel
                     throw new InvalidArgumentException('Số điện thoại này đang được sử dụng bởi tài khoản khác.');
                 }
             }
-            $stmt = $this->db->prepare('UPDATE users SET name = :name WHERE id = :id');
-            $stmt->execute(['name' => $name, 'id' => $userId]);
+            $stmt = $this->db->prepare('UPDATE users SET name = :name, phone = :phone, email = :email WHERE id = :id');
+            $stmt->execute(['name' => $name, 'phone' => $phone !== '' ? $phone : null, 'email' => $finalEmail, 'id' => $userId]);
         }
 
         if ($this->hasCustomersTable) {
-            $this->upsertCustomerRecord($userId, $name, $existing['email'], $phone, $city);
+            $this->upsertCustomerRecord($userId, $name, $finalEmail, $phone, $city);
         }
 
         return $this->getProfile($userId) ?? $existing;

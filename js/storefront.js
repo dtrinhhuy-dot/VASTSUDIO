@@ -1328,15 +1328,29 @@
             const status = String(order.orderStatus || '');
             const isReturnStatus = status.startsWith('return_');
             const rw = order.returnWindow || {};
-            if (!isReturnStatus && !['delivered', 'awaiting_confirmation', 'completed'].includes(status)) {
+            const latestRet = order.latestReturn || null;
+            if (!isReturnStatus && !['delivered', 'awaiting_confirmation', 'completed'].includes(status) && !latestRet) {
                 return '';
             }
             const returnUrl = `auth.php?return_order=${encodeURIComponent(order.id)}`;
             const detailUrl = `auth.php?detail_order=${encodeURIComponent(order.id)}`;
             const days = Number(rw.windowDays || 7);
 
+            const rejectedBanner = (latestRet && latestRet.status === 'rejected')
+                ? `
+                    <div style="margin:14px 0; padding:14px 18px; border-radius:var(--radius-md); border:1px solid rgba(239,68,68,0.45); background:rgba(239,68,68,0.08); text-align:left;">
+                        <div style="font-weight:700; font-size:0.9rem; color:#ef4444;">Thông báo: Yêu cầu đổi trả ${this.escapeHtml(latestRet.returnCode || '')} đã bị từ chối</div>
+                        <div style="font-size:0.82rem; color:var(--text-primary); margin-top:4px;">
+                            Đơn hàng <strong>#${this.escapeHtml(order.id)}</strong> vẫn giữ trạng thái <strong>Hoàn tất</strong> vì đã giao thành công.
+                            ${latestRet.rejectReason ? `<br><strong>Lý do Admin từ chối:</strong> ${this.escapeHtml(latestRet.rejectReason)}` : ''}
+                        </div>
+                    </div>
+                `
+                : '';
+
             if (isReturnStatus || order.hasActiveReturn) {
                 return `
+                    ${rejectedBanner}
                     <div style="margin:18px 0; padding:14px 18px; border-radius:var(--radius-md); border:1px solid rgba(59,130,246,0.35); background:rgba(59,130,246,0.08); display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; text-align:left;">
                         <div>
                             <div style="font-weight:700; font-size:0.9rem; color:var(--text-primary);">Đơn hàng đang trong quy trình hoàn hàng / đổi trả (${this.escapeHtml(order.statusLabel || status)})</div>
@@ -1350,6 +1364,7 @@
             if (rw.eligible) {
                 const remainText = rw.deadlineAt ? `${this.formatRemainingReturnWindow(rw.remainingSeconds)} (đến ${this.formatShortDate(rw.deadlineAt)})` : `Trong vòng ${days} ngày kể từ khi nhận hàng`;
                 return `
+                    ${rejectedBanner}
                     <div style="margin:18px 0; padding:14px 18px; border-radius:var(--radius-md); border:1px solid rgba(217,119,6,0.35); background:rgba(217,119,6,0.08); display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; text-align:left;">
                         <div>
                             <div style="font-weight:700; font-size:0.9rem; color:var(--store-gold);">Hỗ trợ Hoàn hàng / Đổi trả trong ${days} ngày · ${this.escapeHtml(remainText)}</div>
@@ -1362,12 +1377,13 @@
 
             if (rw.expired) {
                 return `
+                    ${rejectedBanner}
                     <div style="margin:18px 0; padding:12px 16px; border-radius:var(--radius-md); border:1px solid var(--border-color); background:var(--bg-subtle); font-size:0.82rem; color:var(--text-muted); text-align:left;">
                         Đã hết thời hạn yêu cầu hoàn hàng / đổi trả (${days} ngày kể từ khi nhận hàng).
                     </div>
                 `;
             }
-            return '';
+            return rejectedBanner;
         },
 
         renderTrackingDetails(order, container) {
@@ -1498,8 +1514,18 @@
                                         <span>-${this.formatMoney(order.discount)}</span>
                                     </div>
                                 ` : ''}
+                                ${(Number(order.shippingDiscount || 0) > 0) ? `
+                                    <div style="display:flex; justify-content:space-between;">
+                                        <span style="color:var(--text-muted);">Phí vận chuyển ban đầu:</span>
+                                        <span>${this.formatMoney(order.rawShippingFee ?? (Number(order.shippingFee || 0) + Number(order.shippingDiscount || 0)))}</span>
+                                    </div>
+                                    <div style="display:flex; justify-content:space-between; color:var(--store-emerald);">
+                                        <span>Voucher Free Ship (${order.couponCode || 'Voucher'}):</span>
+                                        <span>-${this.formatMoney(order.shippingDiscount)}</span>
+                                    </div>
+                                ` : ''}
                                 <div style="display:flex; justify-content:space-between;">
-                                    <span style="color:var(--text-muted);">Phí vận chuyển:</span>
+                                    <span style="color:var(--text-muted);">${Number(order.shippingDiscount || 0) > 0 ? 'Phí vận chuyển sau giảm:' : 'Phí vận chuyển:'}</span>
                                     <span>${order.shippingFee === 0 ? 'Miễn phí' : this.formatMoney(order.shippingFee)}</span>
                                 </div>
                                 <div style="display:flex; justify-content:space-between; border-top:1px dashed var(--border-color); padding-top:8px; font-weight:600; font-size:1.1rem; font-family:var(--store-font-heading); font-variant-numeric:tabular-nums; color:var(--text-primary);">
@@ -1954,10 +1980,10 @@
             const checkoutBankName = sepayCfg.bankName || storeSettings.bankName || 'Vietcombank';
             const checkoutBankAcc = sepayCfg.bankAccount || storeSettings.bankAccount || 'Chưa cấu hình STK';
             const checkoutBankOwner = sepayCfg.bankOwner || storeSettings.bankOwner || 'CONG TY TNHH VAST STUDIO VIETNAM';
-            const checkoutCoupons = (window.StoreModel.getCoupons() || []).filter(c => c.status === 'active').slice(0, 4);
+            const checkoutCoupons = this.getActiveCouponsForDisplay().slice(0, 6);
             const couponSuggestionsHtml = checkoutCoupons.map(c => {
-                const desc = c.type === 'percent' ? `-${c.value}%` : `-${this.formatMoney(c.value)}`;
-                return `<button type="button" class="coupon-pill-btn" title="${c.description || ''}" onclick="Storefront.applySuggestedCoupon('${c.code}')">${c.code} (${desc})</button>`;
+                const desc = this.formatCouponBenefit(c);
+                return `<button type="button" class="coupon-pill-btn" title="${this.escapeHtml(c.description || '')}" onclick="Storefront.applySuggestedCoupon('${this.escapeHtml(c.code)}')">${this.escapeHtml(c.code)} · ${this.escapeHtml(desc)}</button>`;
             }).join('');
 
             // 3. Render 2-column checkout layout
@@ -2214,12 +2240,16 @@
                                     <span>Phí vận chuyển:</span>
                                     <strong id="checkout-calc-shipping" style="color:var(--text-primary);">0 ₫</strong>
                                 </div>
+                                <div class="checkout-totals-row discount-row" id="checkout-calc-ship-discount-row" style="display:none;">
+                                    <span>Voucher Free Ship:</span>
+                                    <strong id="checkout-calc-ship-discount">-0 ₫</strong>
+                                </div>
                                 <div class="checkout-totals-row" id="checkout-calc-cod-row" style="display:none;">
                                     <span>Phí thu hộ COD:</span>
                                     <strong id="checkout-calc-cod" style="color:var(--text-primary);">Miễn phí</strong>
                                 </div>
                                 <div class="checkout-totals-row discount-row" id="checkout-calc-discount-row" style="display:none;">
-                                    <span>Giảm giá voucher:</span>
+                                    <span>Voucher giảm giá:</span>
                                     <strong id="checkout-calc-discount">-0 ₫</strong>
                                 </div>
                                 <div class="checkout-totals-row grand-total">
@@ -2282,6 +2312,37 @@
             }
         },
 
+        getActiveCouponsForDisplay() {
+            const todayStr = new Date().toISOString().slice(0, 10);
+            return ((window.StoreModel && window.StoreModel.getCoupons()) || []).filter(c => {
+                if (!c || c.status !== 'active') return false;
+                if (c.startDate && String(c.startDate) > todayStr) return false;
+                if (c.expiryDate && String(c.expiryDate) < todayStr) return false;
+                const limit = Number(c.usageLimit || 0);
+                const used = Number(c.usageCount || 0);
+                return limit <= 0 || used < limit;
+            });
+        },
+
+        formatCouponBenefit(c) {
+            if (!c) return '';
+            const cat = c.voucherCategory || 'discount';
+            const parts = [];
+            if (cat !== 'freeship') {
+                let txt = c.type === 'percent' ? `Giảm ${c.value}%` : `Giảm ${this.formatMoney(c.value)}`;
+                if (Number(c.maxDiscount || 0) > 0) {
+                    txt += ` (tối đa ${this.formatMoney(c.maxDiscount)})`;
+                }
+                parts.push(txt);
+            }
+            if (cat === 'freeship' || cat === 'combined') {
+                parts.push(Number(c.shippingDiscount || 0) > 0
+                    ? `Free Ship tối đa ${this.formatMoney(c.shippingDiscount)}`
+                    : 'Free Ship 100%');
+            }
+            return parts.join(' + ');
+        },
+
         getCheckoutPricing(subtotal) {
             const settings = (window.StoreModel && window.StoreModel.getSettings()) || {};
             const freeShipThreshold = Math.max(0, Number(settings.freeShippingThreshold ?? 500000));
@@ -2293,20 +2354,23 @@
             const codMaxAmount = Math.max(0, Number(settings.codMaxAmount ?? 0));
             const codAllowInspection = settings.codAllowInspection === undefined ? true : Boolean(settings.codAllowInspection);
 
+            const rawShippingFee = this.state.checkoutShipping === 'express'
+                ? expressShipFee
+                : ((subtotal >= freeShipThreshold || subtotal === 0) ? 0 : stdShipFee);
+
             let discount = 0;
+            let shippingDiscount = 0;
             if (this.state.appliedCoupon && window.StoreModel) {
-                const val = window.StoreModel.validateCoupon(this.state.appliedCoupon.code, subtotal);
+                const val = window.StoreModel.evaluateCouponObject(this.state.appliedCoupon, subtotal, rawShippingFee);
                 if (val.valid) {
                     discount = val.discount;
+                    shippingDiscount = val.shippingDiscount || 0;
                 } else {
                     this.state.appliedCoupon = null;
                 }
             }
 
-            const shippingFee = this.state.checkoutShipping === 'express'
-                ? expressShipFee
-                : ((subtotal >= freeShipThreshold || subtotal === 0) ? 0 : stdShipFee);
-
+            const shippingFee = Math.max(0, rawShippingFee - shippingDiscount);
             const codOrderNet = Math.max(0, subtotal - discount);
             const codAllowed = codEnabled && (codMaxAmount <= 0 || codOrderNet <= codMaxAmount);
             const resolvedCodFee = (codAllowed && subtotal > 0)
@@ -2318,7 +2382,7 @@
             return {
                 freeShipThreshold, stdShipFee, expressShipFee,
                 codEnabled, codBaseFee, codFreeThreshold, codMaxAmount, codAllowInspection,
-                codAllowed, resolvedCodFee, codFee, discount, shippingFee, grandTotal
+                codAllowed, resolvedCodFee, codFee, discount, shippingDiscount, rawShippingFee, shippingFee, grandTotal
             };
         },
 
@@ -2337,7 +2401,7 @@
             const {
                 freeShipThreshold, stdShipFee, expressShipFee,
                 codEnabled, codFreeThreshold, codMaxAmount, codAllowInspection,
-                codAllowed, resolvedCodFee, codFee, discount, shippingFee, grandTotal
+                codAllowed, resolvedCodFee, codFee, discount, shippingDiscount, rawShippingFee, shippingFee, grandTotal
             } = pricing;
 
             // 3. Update Shipping cards in DOM
@@ -2460,10 +2524,14 @@
             // 5. Update Active Coupon Badge
             const couponBadgeContainer = document.getElementById('checkout-active-coupon-badge');
             if (couponBadgeContainer) {
-                if (this.state.appliedCoupon && discount > 0) {
+                if (this.state.appliedCoupon) {
+                    const totalSaved = discount + shippingDiscount;
+                    const savingLabel = totalSaved > 0
+                        ? `(-${this.formatMoney(totalSaved)})`
+                        : '(Đã gắn mã Free Ship)';
                     couponBadgeContainer.innerHTML = `
                         <div class="coupon-active-badge">
-                            <span>Đang áp dụng mã <strong>${this.state.appliedCoupon.code}</strong> (-${this.formatMoney(discount)})</span>
+                            <span>Đang áp dụng mã <strong>${this.escapeHtml(this.state.appliedCoupon.code)}</strong> ${savingLabel}</span>
                             <button type="button" class="coupon-remove-btn" onclick="Storefront.removeCheckoutCoupon()">Gỡ bỏ</button>
                         </div>
                     `;
@@ -2475,6 +2543,8 @@
             // 6. Update Price Breakdown
             const subtotalEl = document.getElementById('checkout-calc-subtotal');
             const shippingEl = document.getElementById('checkout-calc-shipping');
+            const shipDiscRowEl = document.getElementById('checkout-calc-ship-discount-row');
+            const shipDiscEl = document.getElementById('checkout-calc-ship-discount');
             const codRowEl = document.getElementById('checkout-calc-cod-row');
             const codEl = document.getElementById('checkout-calc-cod');
             const discountRowEl = document.getElementById('checkout-calc-discount-row');
@@ -2482,7 +2552,17 @@
             const totalEl = document.getElementById('checkout-calc-total');
 
             if (subtotalEl) subtotalEl.textContent = this.formatMoney(subtotal);
-            if (shippingEl) shippingEl.textContent = shippingFee === 0 ? 'Miễn phí' : this.formatMoney(shippingFee);
+            if (shippingEl) {
+                if (shippingDiscount > 0) {
+                    shippingEl.innerHTML = `<s style="opacity:.55;font-weight:500;margin-right:6px;">${this.formatMoney(rawShippingFee)}</s>${shippingFee === 0 ? '<span style="color:var(--store-emerald);">Miễn phí</span>' : this.formatMoney(shippingFee)}`;
+                } else {
+                    shippingEl.textContent = shippingFee === 0 ? 'Miễn phí' : this.formatMoney(shippingFee);
+                }
+            }
+            if (shipDiscRowEl) {
+                shipDiscRowEl.style.display = shippingDiscount > 0 ? 'flex' : 'none';
+                if (shipDiscEl) shipDiscEl.textContent = `-${this.formatMoney(shippingDiscount)}`;
+            }
             if (codRowEl) {
                 const showCodRow = this.state.checkoutPayment === 'COD' && codAllowed;
                 codRowEl.style.display = showCodRow ? 'flex' : 'none';
@@ -2578,40 +2658,69 @@
             this.applyCouponByCode(code);
         },
 
-        async applyCouponByCode(code) {
+        async applyCouponByCode(code, onSuccess = null) {
             if (!code) {
                 this.showToast('Vui lòng nhập mã giảm giá', 'error');
                 return;
             }
             const subtotal = window.StoreModel.getCartSubtotal();
+            const settings = window.StoreModel.getSettings() || {};
+            const freeShipThreshold = Math.max(0, Number(settings.freeShippingThreshold ?? 500000));
+            const stdShipFee = Math.max(0, Number(settings.defaultShippingFee ?? 30000));
+            const expressShipFee = Math.max(0, Number(settings.expressShippingFee ?? 50000));
+            const shippingFee = (document.getElementById('checkout-main-content') && this.state.checkoutShipping === 'express')
+                ? expressShipFee
+                : ((subtotal >= freeShipThreshold || subtotal === 0) ? 0 : stdShipFee);
+
             try {
-                const response = await fetch(`api.php?action=coupon_validate&code=${encodeURIComponent(code)}&subtotal=${encodeURIComponent(subtotal)}`);
+                const response = await fetch(`api.php?action=coupon_validate&code=${encodeURIComponent(code)}&subtotal=${encodeURIComponent(subtotal)}&shippingFee=${encodeURIComponent(shippingFee)}`);
                 const res = await response.json();
                 if (!res.valid) {
-                    this.showToast(res.message || 'Mã giảm giá không hợp lệ', 'error');
+                    this.showToast(res.message || 'Mã voucher không hợp lệ', 'error');
                     return;
                 }
+                if (window.StoreModel?.upsertCoupon) {
+                    window.StoreModel.upsertCoupon(res.coupon);
+                }
                 this.state.appliedCoupon = res.coupon;
-                this.showToast(`Áp dụng mã ${res.coupon.code} thành công (-${this.formatMoney(res.discount)})!`, 'success');
-                this.updateCheckoutSummary();
+                const totalSaving = Number(res.totalSaving ?? ((res.discount || 0) + (res.shippingDiscount || 0)));
+                const toastMsg = totalSaving > 0
+                    ? `Áp dụng mã ${res.coupon.code} thành công (-${this.formatMoney(totalSaving)})!`
+                    : `Đã áp dụng mã ${res.coupon.code} (Free Ship sẵn sàng)!`;
+                this.showToast(toastMsg, 'success');
+                if (typeof onSuccess === 'function') {
+                    onSuccess();
+                } else {
+                    this.updateCheckoutSummary();
+                }
             } catch (err) {
-                const res = window.StoreModel.validateCoupon(code, subtotal);
+                const res = window.StoreModel.validateCoupon(code, subtotal, shippingFee);
                 if (!res.valid) {
                     this.showToast(res.message, 'error');
                     return;
                 }
                 this.state.appliedCoupon = res.coupon;
-                this.showToast(`Áp dụng mã ${res.coupon.code} thành công (-${this.formatMoney(res.discount)})!`, 'success');
-                this.updateCheckoutSummary();
+                const totalSaving = Number(res.totalSaving ?? ((res.discount || 0) + (res.shippingDiscount || 0)));
+                this.showToast(totalSaving > 0 ? `Áp dụng mã ${res.coupon.code} thành công (-${this.formatMoney(totalSaving)})!` : `Đã áp dụng mã ${res.coupon.code}!`, 'success');
+                if (typeof onSuccess === 'function') {
+                    onSuccess();
+                } else {
+                    this.updateCheckoutSummary();
+                }
             }
         },
 
         removeCheckoutCoupon() {
             this.state.appliedCoupon = null;
-            const input = document.getElementById('checkout-coupon-input');
-            if (input) input.value = '';
-            this.showToast('Đã gỡ mã giảm giá', 'info');
+            const checkoutInput = document.getElementById('checkout-coupon-input');
+            if (checkoutInput) checkoutInput.value = '';
+            const cartInput = document.getElementById('cart-coupon-input');
+            if (cartInput) cartInput.value = '';
+            this.showToast('Đã gỡ mã voucher', 'info');
             this.updateCheckoutSummary();
+            if (document.getElementById('cart-drawer')) {
+                this.renderCartDrawer();
+            }
         },
 
         handleCityChange(city) {
@@ -3211,7 +3320,10 @@
                 const changed = this._lastOrderStatus && this._lastOrderStatus !== order.orderStatus;
                 if (changed || isManual) {
                     if (changed) {
-                        this.showToast(`Cập nhật đơn #${order.id}: ${order.statusLabel || order.orderStatus}`, 'success');
+                        const rejectMsg = order.latestReturn?.status === 'rejected'
+                            ? `Yêu cầu đổi trả ${order.latestReturn.returnCode || ''} bị từ chối (${order.latestReturn.rejectReason || ''}) — Đơn hàng vẫn Hoàn tất`
+                            : `Cập nhật đơn #${order.id}: ${order.statusLabel || order.orderStatus}`;
+                        this.showToast(rejectMsg, order.latestReturn?.status === 'rejected' ? 'error' : 'success');
                     } else if (isManual) {
                         this.showToast(`Trạng thái hiện tại: ${order.statusLabel || order.orderStatus}`, 'info');
                     }
@@ -3222,7 +3334,7 @@
                     }
                 }
                 this._lastOrderStatus = order.orderStatus;
-                if (['completed', 'cancelled'].includes(order.orderStatus)) {
+                if (['completed', 'cancelled', 'return_completed'].includes(order.orderStatus)) {
                     this.stopOrderLivePolling();
                 }
             } catch (err) {
@@ -4171,23 +4283,50 @@
                 }
             }
 
+            const rawShippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : stdShipFee;
             let discountAmount = 0;
+            let shippingDiscount = 0;
             if (this.state.appliedCoupon) {
-                const valResult = window.StoreModel.validateCoupon(this.state.appliedCoupon.code, subtotal);
+                const valResult = window.StoreModel.evaluateCouponObject(this.state.appliedCoupon, subtotal, rawShippingFee);
                 if (valResult.valid) {
                     discountAmount = valResult.discount;
+                    shippingDiscount = valResult.shippingDiscount || 0;
                 } else {
                     this.state.appliedCoupon = null;
                 }
             }
 
-            const shippingFee = (subtotal >= freeShipThreshold || subtotal === 0) ? 0 : stdShipFee;
+            const shippingFee = Math.max(0, rawShippingFee - shippingDiscount);
             const grandTotal = Math.max(0, subtotal - discountAmount + shippingFee);
+
+            const cartCouponSuggestionsEl = document.getElementById('cart-coupon-suggestions');
+            if (cartCouponSuggestionsEl) {
+                const activeList = this.getActiveCouponsForDisplay().slice(0, 4);
+                cartCouponSuggestionsEl.innerHTML = activeList.map(c =>
+                    `<button type="button" class="coupon-pill-btn" style="font-size:0.72rem;padding:4px 8px;" title="${this.escapeHtml(c.description || '')}" onclick="Storefront.applyCartSuggestedCoupon('${this.escapeHtml(c.code)}')">${this.escapeHtml(c.code)} · ${this.escapeHtml(this.formatCouponBenefit(c))}</button>`
+                ).join('');
+            }
+            const cartBadgeEl = document.getElementById('cart-active-coupon-badge');
+            if (cartBadgeEl) {
+                if (this.state.appliedCoupon) {
+                    const saved = discountAmount + shippingDiscount;
+                    cartBadgeEl.innerHTML = `
+                        <div class="coupon-active-badge" style="margin-top:8px;font-size:0.78rem;">
+                            <span>Đang dùng <strong>${this.escapeHtml(this.state.appliedCoupon.code)}</strong>${saved > 0 ? ` (-${this.formatMoney(saved)})` : ''}</span>
+                            <button type="button" class="coupon-remove-btn" onclick="Storefront.removeCheckoutCoupon()">Gỡ</button>
+                        </div>
+                    `;
+                } else {
+                    cartBadgeEl.innerHTML = '';
+                }
+            }
 
             const subtotalEl = document.getElementById('cart-summary-subtotal');
             const discountEl = document.getElementById('cart-summary-discount');
             const discountRow = document.getElementById('cart-discount-row');
             const shippingEl = document.getElementById('cart-summary-shipping');
+            const shipDiscRow = document.getElementById('cart-ship-discount-row');
+            const shipDiscEl = document.getElementById('cart-summary-ship-discount');
             const grandTotalEl = document.getElementById('cart-summary-total');
 
             if (subtotalEl) subtotalEl.textContent = this.formatMoney(subtotal);
@@ -4195,7 +4334,17 @@
                 discountRow.style.display = discountAmount > 0 ? 'flex' : 'none';
                 if (discountEl) discountEl.textContent = `-${this.formatMoney(discountAmount)}`;
             }
-            if (shippingEl) shippingEl.textContent = shippingFee === 0 ? 'Miễn phí' : this.formatMoney(shippingFee);
+            if (shippingEl) {
+                if (shippingDiscount > 0) {
+                    shippingEl.innerHTML = `<s style="opacity:.55;margin-right:5px;">${this.formatMoney(rawShippingFee)}</s>${shippingFee === 0 ? '<strong style="color:var(--store-emerald)">Miễn phí</strong>' : this.formatMoney(shippingFee)}`;
+                } else {
+                    shippingEl.textContent = shippingFee === 0 ? 'Miễn phí' : this.formatMoney(shippingFee);
+                }
+            }
+            if (shipDiscRow) {
+                shipDiscRow.style.display = shippingDiscount > 0 ? 'flex' : 'none';
+                if (shipDiscEl) shipDiscEl.textContent = `-${this.formatMoney(shippingDiscount)}`;
+            }
             if (grandTotalEl) grandTotalEl.textContent = this.formatMoney(grandTotal);
 
             const checkoutBtn = document.getElementById('btn-cart-checkout');
@@ -4222,19 +4371,14 @@
         applyCouponCode() {
             const input = document.getElementById('cart-coupon-input');
             if (!input || !window.StoreModel) return;
-
             const code = input.value.trim();
-            const subtotal = window.StoreModel.getCartSubtotal();
+            this.applyCouponByCode(code, () => this.renderCartDrawer());
+        },
 
-            const res = window.StoreModel.validateCoupon(code, subtotal);
-            if (!res.valid) {
-                this.showToast(res.message, 'error');
-                return;
-            }
-
-            this.state.appliedCoupon = res.coupon;
-            this.showToast(`Áp dụng mã ${res.coupon.code} thành công (-${this.formatMoney(res.discount)})!`, 'success');
-            this.renderCartDrawer();
+        applyCartSuggestedCoupon(code) {
+            const input = document.getElementById('cart-coupon-input');
+            if (input) input.value = code;
+            this.applyCouponByCode(code, () => this.renderCartDrawer());
         },
 
         // --- CHECKOUT MODAL LOGIC ---

@@ -108,9 +108,11 @@ require_once __DIR__ . '/../../../includes/config.php';
 
         <div class="cart-footer">
             <div class="cart-coupon-box">
-                <input type="text" class="cart-coupon-input" id="cart-coupon-input" placeholder="Nhập mã: VASTWELCOME...">
+                <input type="text" class="cart-coupon-input" id="cart-coupon-input" placeholder="Nhập mã voucher / Free Ship...">
                 <button class="btn-apply-coupon" onclick="Storefront.applyCouponCode()">Áp Dụng</button>
             </div>
+            <div id="cart-active-coupon-badge"></div>
+            <div id="cart-coupon-suggestions" class="coupon-suggestions" style="margin:6px 0 10px;display:flex;flex-wrap:wrap;gap:6px;"></div>
 
             <div class="cart-totals-list">
                 <div class="cart-total-row">
@@ -118,12 +120,16 @@ require_once __DIR__ . '/../../../includes/config.php';
                     <span id="cart-summary-subtotal">0 ₫</span>
                 </div>
                 <div class="cart-total-row" id="cart-discount-row" style="display: none; color: var(--store-emerald);">
-                    <span>Giảm giá:</span>
+                    <span>Voucher giảm giá:</span>
                     <span id="cart-summary-discount">-0 ₫</span>
                 </div>
                 <div class="cart-total-row">
                     <span>Phí vận chuyển:</span>
                     <span id="cart-summary-shipping">Miễn phí</span>
+                </div>
+                <div class="cart-total-row" id="cart-ship-discount-row" style="display: none; color: var(--store-emerald);">
+                    <span>Voucher Free Ship:</span>
+                    <span id="cart-summary-ship-discount">-0 ₫</span>
                 </div>
                 <div class="cart-total-row grand-total">
                     <span>Tổng thanh toán:</span>
@@ -321,8 +327,8 @@ require_once __DIR__ . '/../../../includes/config.php';
         window.__VAST_SESSION_USER__ = <?= json_encode($_SESSION['customer_user_profile'] ?? null, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
         window.__VAST_LIVE_CATALOG__ = <?= json_encode($liveCatalogJson, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     </script>
-    <script src="js/icons.js?v=202612021400"></script>
-    <script src="js/models/StoreModel.js?v=202612021400"></script>
+    <script src="js/icons.js?v=202612041305"></script>
+    <script src="js/models/StoreModel.js?v=202612081740"></script>
     <script>
         if (window.StoreModel && window.__VAST_LIVE_CATALOG__ &&
             Array.isArray(window.__VAST_LIVE_CATALOG__.products) &&
@@ -330,7 +336,7 @@ require_once __DIR__ . '/../../../includes/config.php';
             window.StoreModel.syncLiveCatalog(window.__VAST_LIVE_CATALOG__);
         }
     </script>
-    <script src="js/storefront.js?v=202612021400"></script>
+    <script src="js/storefront.js?v=202612081740"></script>
     <?= $extraScripts ?? '' ?>
     <script>
         // Inline SVG Icon replacement

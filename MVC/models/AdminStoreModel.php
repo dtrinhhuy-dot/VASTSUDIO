@@ -418,23 +418,101 @@ class AdminStoreModel
         return $this->db->query($sql)->fetchAll();
     }
 
+    public function getCoupon(string $id): ?array
+    {
+        $sql = $this->legacySchema
+            ? 'SELECT c.*, c.usage_count AS used_count FROM coupons c WHERE c.id = :id LIMIT 1'
+            : 'SELECT * FROM coupons WHERE id = :id LIMIT 1';
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
     public function saveCoupon(array $input): void
     {
+        $id = trim((string)($input['id'] ?? ''));
+        $category = (string)($input['voucher_category'] ?? 'discount');
+        if (!in_array($category, ['discount', 'freeship', 'combined'], true)) {
+            $category = 'discount';
+        }
+        $isFreeshipOnly = ($category === 'freeship');
+        $type = $isFreeshipOnly ? 'fixed' : (($input['type'] ?? 'fixed') === 'percent' ? 'percent' : 'fixed');
+        $value = $isFreeshipOnly ? 0.0 : max(0.0, (float)($input['value'] ?? 0));
+        $maxDiscountRaw = trim((string)($input['max_discount'] ?? ''));
+        $maxDiscount = (!$isFreeshipOnly && $maxDiscountRaw !== '' && (float)$maxDiscountRaw > 0)
+            ? (float)$maxDiscountRaw
+            : null;
+
+        $shippingDiscount = null;
+        if (in_array($category, ['freeship', 'combined'], true)) {
+            $shipMode = (string)($input['free_ship_mode'] ?? 'all');
+            $shipCapRaw = trim((string)($input['shipping_discount'] ?? ''));
+            if ($shipMode === 'capped' && $shipCapRaw !== '' && (float)$shipCapRaw > 0) {
+                $shippingDiscount = (float)$shipCapRaw;
+            }
+        }
+
+        $startDate = trim((string)($input['start_date'] ?? ''));
+        $expiryDate = trim((string)($input['expiry_date'] ?? ''));
+        $status = ($input['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active';
+        $perUserLimit = isset($input['per_user_limit']) && $input['per_user_limit'] !== ''
+            ? max(0, (int)$input['per_user_limit'])
+            : 1;
+
+        $params = [
+            'code' => strtoupper(trim((string)$input['code'])),
+            'description' => trim((string)$input['description']),
+            'voucher_category' => $category,
+            'type' => $type,
+            'value' => $value,
+            'max_discount' => $maxDiscount,
+            'shipping_discount' => $shippingDiscount,
+            'min_order' => max(0.0, (float)($input['min_order'] ?? 0)),
+            'usage_limit' => max(1, (int)($input['usage_limit'] ?? 1)),
+            'per_user_limit' => $perUserLimit,
+            'start_date' => $startDate !== '' ? $startDate : null,
+            'expiry_date' => $expiryDate !== '' ? $expiryDate : null,
+            'status' => $status,
+        ];
+
+        if ($id !== '') {
+            $statement = $this->db->prepare(
+                'UPDATE coupons
+                 SET code = :code, description = :description, voucher_category = :voucher_category,
+                     type = :type, value = :value, max_discount = :max_discount,
+                     shipping_discount = :shipping_discount, min_order = :min_order,
+                     usage_limit = :usage_limit, per_user_limit = :per_user_limit,
+                     start_date = :start_date, expiry_date = :expiry_date, status = :status
+                 WHERE id = :id'
+            );
+            $statement->execute($params + ['id' => $id]);
+            return;
+        }
+
         $statement = $this->db->prepare(
             'INSERT INTO coupons
-             (id, code, description, type, value, min_order, usage_limit, expiry_date, status)
-             VALUES (:id, :code, :description, :type, :value, :min_order, :usage_limit, :expiry_date, "active")'
+             (id, code, description, voucher_category, type, value, max_discount, shipping_discount,
+              min_order, usage_limit, per_user_limit, start_date, expiry_date, status)
+             VALUES
+             (:id, :code, :description, :voucher_category, :type, :value, :max_discount, :shipping_discount,
+              :min_order, :usage_limit, :per_user_limit, :start_date, :expiry_date, :status)'
         );
-        $statement->execute([
-            'id' => 'CPN-' . strtoupper(bin2hex(random_bytes(4))),
-            'code' => strtoupper(trim($input['code'])),
-            'description' => trim($input['description']),
-            'type' => $input['type'] === 'percent' ? 'percent' : 'fixed',
-            'value' => max(0, (float)$input['value']),
-            'min_order' => max(0, (float)$input['min_order']),
-            'usage_limit' => max(1, (int)$input['usage_limit']),
-            'expiry_date' => $input['expiry_date'],
-        ]);
+        $statement->execute($params + ['id' => 'CPN-' . strtoupper(bin2hex(random_bytes(4)))]);
+    }
+
+    public function toggleCouponStatus(string $id): string
+    {
+        $stmt = $this->db->prepare('SELECT status FROM coupons WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $id]);
+        $current = $stmt->fetchColumn();
+        if ($current === false) {
+            throw new InvalidArgumentException('Không tìm thấy mã voucher.');
+        }
+        $next = $current === 'active' ? 'inactive' : 'active';
+        $this->db->prepare('UPDATE coupons SET status = :status WHERE id = :id')
+            ->execute(['status' => $next, 'id' => $id]);
+        return $next;
     }
 
     public function deleteCoupon(string $id): void

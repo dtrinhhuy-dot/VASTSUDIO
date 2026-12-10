@@ -21,8 +21,8 @@ $activeNav = $activeNav ?? '';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($pageTitle) ?></title>
     <meta name="description" content="<?= htmlspecialchars($pageDesc) ?>">
-    <link rel="stylesheet" href="css/styles.css?v=202612021350">
-    <link rel="stylesheet" href="css/storefront.css?v=202612021350">
+    <link rel="stylesheet" href="css/styles.css?v=202612041335">
+    <link rel="stylesheet" href="css/storefront.css?v=202612041335">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='68' font-size='60' font-family='sans-serif' font-weight='900' fill='%23fff' text-anchor='middle'>V</text></svg>">
     <?= $extraHead ?? '' ?>
 </head>
@@ -101,15 +101,30 @@ $activeNav = $activeNav ?? '';
                     <?php
                     $sessionCustomer = $_SESSION['customer_user_profile'] ?? null;
                     $headerInitial = '';
+                    $headerUnreadNotif = 0;
                     if (is_array($sessionCustomer) && !empty($sessionCustomer['name'])) {
                         $trimmedName = trim((string)$sessionCustomer['name']);
                         $firstChar = function_exists('mb_substr') ? mb_substr($trimmedName, 0, 1) : substr($trimmedName, 0, 1);
                         $headerInitial = function_exists('mb_strtoupper') ? mb_strtoupper($firstChar) : strtoupper($firstChar);
+                        $custUid = (int)($_SESSION['customer_user_id'] ?? 0);
+                        if ($custUid > 0) {
+                            try {
+                                $nStmt = getDatabaseConnection()->prepare(
+                                    "SELECT COUNT(*) FROM notifications WHERE user_id = :uid AND recipient_role = 'customer' AND is_read = 0"
+                                );
+                                $nStmt->execute(['uid' => $custUid]);
+                                $headerUnreadNotif = (int)$nStmt->fetchColumn();
+                            } catch (Throwable $e) {
+                            }
+                        }
                     }
                     ?>
-                    <a href="auth.php" class="action-icon-btn" id="header-auth-btn" title="<?= $headerInitial !== '' ? htmlspecialchars($sessionCustomer['name'] . ' — Tài khoản thành viên', ENT_QUOTES, 'UTF-8') : 'Tài khoản thành viên' ?>">
+                    <a href="auth.php" class="action-icon-btn" id="header-auth-btn" title="<?= $headerInitial !== '' ? htmlspecialchars($sessionCustomer['name'] . ($headerUnreadNotif > 0 ? " ({$headerUnreadNotif} thông báo mới)" : ' — Tài khoản thành viên'), ENT_QUOTES, 'UTF-8') : 'Tài khoản thành viên' ?>">
                         <?php if ($headerInitial !== ''): ?>
                             <span class="header-user-avatar"><?= htmlspecialchars($headerInitial, ENT_QUOTES, 'UTF-8') ?></span>
+                            <?php if ($headerUnreadNotif > 0): ?>
+                                <span class="action-badge"><?= $headerUnreadNotif ?></span>
+                            <?php endif; ?>
                         <?php else: ?>
                             <span data-icon="user"></span>
                         <?php endif; ?>

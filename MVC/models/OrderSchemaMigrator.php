@@ -401,6 +401,58 @@ class OrderSchemaMigrator
         // 9. Seed product_variants from existing products if a product has no variants yet
         self::seedMissingVariants($db, $legacyProducts, $log);
 
+        // 10. Social OAuth (Google, Facebook) & Phone OTP verification
+        self::addColumnIfMissing($db, 'users', 'phone', 'VARCHAR(20) DEFAULT NULL', $log);
+        self::addColumnIfMissing($db, 'users', 'google_id', 'VARCHAR(191) DEFAULT NULL', $log);
+        self::addColumnIfMissing($db, 'users', 'facebook_id', 'VARCHAR(191) DEFAULT NULL', $log);
+        self::addColumnIfMissing($db, 'users', 'avatar_url', 'VARCHAR(500) DEFAULT NULL', $log);
+        self::addColumnIfMissing($db, 'users', 'phone_verified', 'TINYINT(1) NOT NULL DEFAULT 0', $log);
+        self::addColumnIfMissing($db, 'users', 'auth_provider', "VARCHAR(30) NOT NULL DEFAULT 'local'", $log);
+        self::addUniqueIndexIfMissing($db, 'users', 'uq_users_google_id', 'google_id', $log);
+        self::addUniqueIndexIfMissing($db, 'users', 'uq_users_facebook_id', 'facebook_id', $log);
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS phone_otp_codes (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                phone VARCHAR(20) NOT NULL,
+                code_hash VARCHAR(255) NOT NULL,
+                purpose VARCHAR(30) NOT NULL DEFAULT 'login',
+                user_id BIGINT UNSIGNED DEFAULT NULL,
+                expires_at DATETIME NOT NULL,
+                verified_at DATETIME DEFAULT NULL,
+                attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_phone_otp_lookup (phone, purpose, expires_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $log[] = 'Ensured social OAuth & phone_otp_codes schema';
+
+        // 9. Voucher upgrade (discount / freeship / combined + caps + per-user limit + schedule + paid tracking)
+        self::addColumnIfMissing($db, 'coupons', 'voucher_category', "VARCHAR(30) NOT NULL DEFAULT 'discount'", $log);
+        self::addColumnIfMissing($db, 'coupons', 'max_discount', 'DECIMAL(12,2) NULL', $log);
+        self::addColumnIfMissing($db, 'coupons', 'shipping_discount', 'DECIMAL(12,2) NULL', $log);
+        self::addColumnIfMissing($db, 'coupons', 'per_user_limit', 'INT UNSIGNED NOT NULL DEFAULT 1', $log);
+        self::addColumnIfMissing($db, 'coupons', 'start_date', 'DATE NULL', $log);
+
+        self::addColumnIfMissing($db, 'orders', 'shipping_discount', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00', $log);
+        self::addColumnIfMissing($db, 'orders', 'voucher_type', 'VARCHAR(30) NULL', $log);
+        self::addColumnIfMissing($db, 'orders', 'coupon_usage_counted', 'TINYINT(1) NOT NULL DEFAULT 0', $log);
+
+        $db->exec(
+            "UPDATE coupons
+             SET voucher_category = 'freeship',
+                 shipping_discount = CASE WHEN value > 0 THEN value ELSE NULL END,
+                 value = 0.00
+             WHERE UPPER(code) = 'FREESHIP' AND voucher_category = 'discount' AND type = 'fixed' AND shipping_discount IS NULL"
+        );
+        $db->exec(
+            "UPDATE orders o
+             SET o.coupon_usage_counted = 1
+             WHERE o.coupon_code IS NOT NULL AND o.coupon_usage_counted = 0
+               AND EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.status = 'paid')"
+        );
+        $log[] = 'Ensured upgraded voucher & order discount columns';
+
         return $log;
     }
 

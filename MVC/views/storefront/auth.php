@@ -10,6 +10,7 @@ $e = static function ($value): string {
 $currentUser = $currentUser ?? null;
 $userOrders = $userOrders ?? [];
 $notifications = $notifications ?? [];
+$activeCoupons = $activeCoupons ?? [];
 $returnOrderCode = $returnOrderCode ?? '';
 $detailOrderCode = $detailOrderCode ?? '';
 $error = $error ?? '';
@@ -61,6 +62,14 @@ $cities = [
     'Lâm Đồng', 'Thừa Thiên Huế', 'Nghệ An', 'Thanh Hóa',
 ];
 
+$oauthConfig = $oauthConfig ?? ['googleConfigured' => false, 'facebookConfigured' => false, 'smsConfigured' => false, 'googleCallback' => '', 'facebookCallback' => ''];
+$oauthSetupHint = $oauthSetupHint ?? null;
+$phoneOtpPending = $phoneOtpPending ?? null;
+$isLocalRequest = (bool)($isLocalRequest ?? false);
+
+$googleSvg = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.4c-.24 1.25-.96 2.3-2.04 3.01l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.47 0-.72-.06-1.41-.19-2.08H12z"/><path fill="#34A853" d="M12 22c2.75 0 5.06-.91 6.75-2.46l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64C4.57 19.74 8.01 22 12 22z"/><path fill="#4A90E2" d="M6.3 13.76A5.99 5.99 0 0 1 6 12c0-.61.11-1.2.3-1.76V7.6H2.89A9.97 9.97 0 0 0 2 12c0 1.61.39 3.13 1.07 4.48l3.23-2.72z"/><path fill="#FBBC05" d="M12 6.04c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 2.99 14.74 2 12 2 8.01 2 4.57 4.26 2.89 7.6l3.41 2.64C7.1 7.83 9.35 6.04 12 6.04z"/></svg>';
+$facebookSvg = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#1877F2" d="M24 12.07C24 5.41 18.63 0 12 0S0 5.41 0 12.07c0 6.02 4.39 11.01 10.13 11.93v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.95.93-1.95 1.88v2.26h3.33l-.53 3.49h-2.8V24C19.61 23.08 24 18.09 24 12.07z"/></svg>';
+
 $redirectQuery = $redirect !== '' ? '&amp;redirect=' . rawurlencode($redirect) : '';
 
 include __DIR__ . '/../partials/header.php';
@@ -107,7 +116,16 @@ include __DIR__ . '/../partials/header.php';
                                 <?php if ($error !== ''): ?>
                                     <div class="auth-alert auth-alert--error" role="alert">
                                         <span data-icon="alertTriangle" style="flex-shrink:0"></span>
-                                        <span><?= $e($error) ?></span>
+                                        <div>
+                                            <span><?= $e($error) ?></span>
+                                            <?php if ($oauthSetupHint && $isLocalRequest): ?>
+                                                <div style="margin-top:6px;">
+                                                    <a href="admin.php?tab=settings#oauth-settings" style="color:inherit;font-weight:700;text-decoration:underline;">
+                                                        Mở Admin → Cài đặt OAuth để dán Client ID &amp; Secret →
+                                                    </a>
+                                                </div>
+                                            <?php endif; ?>
+                                        </div>
                                     </div>
                                 <?php endif; ?>
                                 <?php if ($message !== ''): ?>
@@ -283,6 +301,70 @@ include __DIR__ . '/../partials/header.php';
                                         <a href="auth.php?tab=login<?= $redirectQuery ?>" onclick="if(window.Storefront){Storefront.switchAuthTab('login');return false;}">Đăng nhập ngay</a>
                                     </div>
                                 </div>
+
+                                <?php
+                                $loginOtpActive = is_array($phoneOtpPending) && ($phoneOtpPending['purpose'] ?? 'login') === 'login';
+                                ?>
+                                <div class="auth-divider-or"><span>Hoặc tiếp tục nhanh bằng</span></div>
+
+                                <div class="auth-social-grid">
+                                    <a href="auth.php?oauth=google_start<?= $redirectQuery ?>" class="btn-social-oauth">
+                                        <?= $googleSvg ?>
+                                        <span>Google</span>
+                                    </a>
+                                    <a href="auth.php?oauth=facebook_start<?= $redirectQuery ?>" class="btn-social-oauth">
+                                        <?= $facebookSvg ?>
+                                        <span>Facebook</span>
+                                    </a>
+                                </div>
+
+                                <details class="auth-otp-box" <?= $loginOtpActive ? 'open' : '' ?>>
+                                    <summary>
+                                        <span>Đăng nhập / Đăng ký bằng Số điện thoại (OTP)</span>
+                                        <span style="font-size:.75rem;color:var(--store-gold);">Nhận mã 6 số</span>
+                                    </summary>
+                                    <div style="margin-top:12px;">
+                                        <?php if ($loginOtpActive): ?>
+                                            <form method="post" action="auth.php">
+                                                <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                                                <input type="hidden" name="action" value="customer_phone_otp_verify">
+                                                <input type="hidden" name="purpose" value="login">
+                                                <input type="hidden" name="phone" value="<?= $e($phoneOtpPending['phone']) ?>">
+                                                <input type="hidden" name="name" value="<?= $e($phoneOtpPending['name'] ?? '') ?>">
+                                                <input type="hidden" name="redirect" value="<?= $e($redirect) ?>">
+                                                <div style="font-size:.8rem;color:var(--text-secondary);margin-bottom:8px;">
+                                                    Nhập mã OTP 6 số cho SĐT <strong><?= $e($phoneOtpPending['phone']) ?></strong>
+                                                    <?php if (!empty($phoneOtpPending['demoOtp'])): ?>
+                                                        <br><span style="color:var(--store-gold);">Mã OTP thử nghiệm cục bộ: <strong><?= $e($phoneOtpPending['demoOtp']) ?></strong></span>
+                                                    <?php endif; ?>
+                                                </div>
+                                                <div class="auth-form-row-2">
+                                                    <input type="text" name="otp" class="auth-input" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Nhập 6 số OTP..." required>
+                                                    <button type="submit" class="btn-hero-primary" style="padding:10px 14px;justify-content:center;font-size:.84rem;">Xác nhận OTP</button>
+                                                </div>
+                                            </form>
+                                            <form method="post" action="auth.php" style="margin-top:8px;">
+                                                <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                                                <input type="hidden" name="action" value="customer_phone_otp_reset">
+                                                <button type="submit" style="background:none;border:none;color:var(--text-muted);font-size:.78rem;cursor:pointer;text-decoration:underline;padding:0;">Nhập lại số khác</button>
+                                            </form>
+                                        <?php else: ?>
+                                            <form method="post" action="auth.php">
+                                                <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                                                <input type="hidden" name="action" value="customer_phone_otp_send">
+                                                <input type="hidden" name="purpose" value="login">
+                                                <input type="hidden" name="redirect" value="<?= $e($redirect) ?>">
+                                                <div class="auth-form-row-2">
+                                                    <input type="tel" name="phone" class="auth-input" placeholder="Số điện thoại (09...)" required>
+                                                    <input type="text" name="name" class="auth-input" placeholder="Họ tên (nếu là khách mới)">
+                                                </div>
+                                                <button type="submit" class="btn-hero-outline" style="width:100%;margin-top:10px;padding:10px;justify-content:center;font-size:.84rem;">
+                                                    Gửi mã OTP xác thực
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
+                                </details>
                             </div>
                         </div>
                     </div>
@@ -294,7 +376,13 @@ include __DIR__ . '/../partials/header.php';
                     <div class="profile-dashboard-layout">
                         <!-- LEFT SIDEBAR -->
                         <aside class="profile-card-base profile-user-card">
-                            <div class="profile-avatar-circle"><?= $e($avatarInitial ?: 'V') ?></div>
+                            <div class="profile-avatar-circle">
+                                <?php if (!empty($currentUser['avatar_url'])): ?>
+                                    <img src="<?= $e($currentUser['avatar_url']) ?>" alt="<?= $e($currentUser['name']) ?>" referrerpolicy="no-referrer">
+                                <?php else: ?>
+                                    <?= $e($avatarInitial ?: 'V') ?>
+                                <?php endif; ?>
+                            </div>
                             <h1 class="profile-user-name"><?= $e($currentUser['name']) ?></h1>
                             <div class="profile-user-meta">
                                 <div><?= $e($currentUser['email']) ?></div>
@@ -506,10 +594,13 @@ include __DIR__ . '/../partials/header.php';
 
                                                 <?php if ($latestReturn): ?>
                                                     <div class="profile-inline-note <?= $latestReturn['status'] === 'rejected' ? 'profile-inline-note--danger' : 'profile-inline-note--info' ?>">
-                                                        <strong>Đổi trả <?= $e($latestReturn['return_code']) ?> (<?= $e(OrderWorkflow::returnStatusLabel((string)$latestReturn['status'])) ?>):</strong>
+                                                        <strong><?= $latestReturn['status'] === 'rejected' ? 'Yêu cầu đổi trả ' . $e($latestReturn['return_code']) . ' bị từ chối:' : 'Đổi trả ' . $e($latestReturn['return_code']) . ' (' . $e(OrderWorkflow::returnStatusLabel((string)$latestReturn['status'])) . '):' ?></strong>
                                                         <?= $e($latestReturn['reason_text']) ?>
                                                         <?php if (!empty($latestReturn['reject_reason'])): ?>
                                                             — <em>Lý do từ chối: <?= $e($latestReturn['reject_reason']) ?></em>
+                                                            <?php if ($orderStatus === 'completed'): ?>
+                                                                · <strong>Đơn hàng vẫn giữ trạng thái Hoàn tất vì đã giao thành công.</strong>
+                                                            <?php endif; ?>
                                                         <?php elseif (!empty($latestReturn['admin_note'])): ?>
                                                             — <em><?= $e($latestReturn['admin_note']) ?></em>
                                                         <?php endif; ?>
@@ -783,8 +874,8 @@ include __DIR__ . '/../partials/header.php';
                                                             <div class="profile-detail-lines">
                                                                 <div><strong>Người nhận:</strong> <?= $e($order['customer_name']) ?> — <?= $e($order['customer_phone']) ?></div>
                                                                 <div><strong>Địa chỉ:</strong> <?= $e($order['shipping_address']) ?></div>
-                                                                <div><strong>Vận chuyển:</strong> <?= $e($order['shipping_method']) ?> (<?= (float)$order['shipping_fee'] == 0.0 ? 'Miễn phí' : $e(formatVND($order['shipping_fee'])) ?>)</div>
-                                                                <div><strong>Tạm tính:</strong> <?= $e(formatVND($order['subtotal'])) ?><?php if ((float)$order['discount'] > 0): ?> · <strong>Giảm giá:</strong> -<?= $e(formatVND($order['discount'])) ?><?= !empty($order['coupon_code']) ? ' (' . $e($order['coupon_code']) . ')' : '' ?><?php endif; ?></div>
+                                                                <div><strong>Vận chuyển:</strong> <?= $e($order['shipping_method']) ?> (<?php if ((float)($order['shipping_discount'] ?? 0) > 0): ?><s style="opacity:.6;"><?= $e(formatVND($order['raw_shipping_fee'] ?? ((float)$order['shipping_fee'] + (float)$order['shipping_discount']))) ?></s> → <?php endif; ?><?= (float)$order['shipping_fee'] == 0.0 ? 'Miễn phí' : $e(formatVND($order['shipping_fee'])) ?>)</div>
+                                                                <div><strong>Tạm tính:</strong> <?= $e(formatVND($order['subtotal'])) ?><?php if ((float)$order['discount'] > 0): ?> · <strong>Giảm giá:</strong> -<?= $e(formatVND($order['discount'])) ?><?php endif; ?><?php if ((float)($order['shipping_discount'] ?? 0) > 0): ?> · <strong>Free Ship:</strong> -<?= $e(formatVND($order['shipping_discount'])) ?><?php endif; ?><?= !empty($order['coupon_code']) ? ' (' . $e($order['coupon_code']) . ')' : '' ?></div>
                                                                 <?php if (!empty($order['note'])): ?>
                                                                     <div><strong>Ghi chú:</strong> <?= $e($order['note']) ?></div>
                                                                 <?php endif; ?>
@@ -845,34 +936,152 @@ include __DIR__ . '/../partials/header.php';
                             </section>
 
                             <!-- SECTION 2: VOUCHER THÀNH VIÊN -->
+                            <?php
+                            $todayVoucher = date('Y-m-d');
+                            $visibleVouchers = array_values(array_filter($activeCoupons, static function (array $cp) use ($todayVoucher): bool {
+                                if (($cp['status'] ?? 'active') !== 'active') return false;
+                                if (!empty($cp['startDate']) && $cp['startDate'] > $todayVoucher) return false;
+                                if (!empty($cp['expiryDate']) && $cp['expiryDate'] < $todayVoucher) return false;
+                                $lim = (int)($cp['usageLimit'] ?? 0);
+                                $use = (int)($cp['usageCount'] ?? 0);
+                                return $lim <= 0 || $use < $lim;
+                            }));
+                            ?>
                             <section class="profile-card-base profile-section-card">
                                 <div class="profile-section-title">
                                     <span>Kho Voucher Ưu Đãi</span>
-                                    <span class="method-badge-rec">Thành Viên</span>
+                                    <span class="method-badge-rec"><?= $e(count($visibleVouchers)) ?> mã khả dụng</span>
                                 </div>
-                                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px;">
-                                    <div style="background:var(--bg-subtle); border:1px dashed var(--store-gold); border-radius:var(--radius-md); padding:14px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                                        <div>
-                                            <strong style="font-family:monospace; color:var(--store-gold); font-size:1.02rem;">VASTWELCOME</strong>
-                                            <div style="font-size:0.78rem; color:var(--text-secondary); margin-top:2px;">Giảm 100.000₫ cho đơn từ 1.000.000₫</div>
-                                        </div>
-                                        <button type="button" class="coupon-pill-btn" onclick="Storefront.copyToClipboard('VASTWELCOME', 'Đã sao chép mã giảm giá!')">
-                                            Sao chép
-                                        </button>
+                                <?php if (!$visibleVouchers): ?>
+                                    <p style="font-size:0.84rem;color:var(--text-muted);margin:0;">Hiện chưa có mã voucher nào đang mở.</p>
+                                <?php else: ?>
+                                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px;">
+                                        <?php foreach ($visibleVouchers as $cp):
+                                            $cpCat = (string)($cp['voucherCategory'] ?? 'discount');
+                                            $accent = $cpCat === 'freeship' ? 'var(--store-emerald)' : ($cpCat === 'combined' ? '#a855f7' : 'var(--store-gold)');
+                                            $catLabel = $cpCat === 'freeship' ? 'Free Ship' : ($cpCat === 'combined' ? 'Giảm giá + Free Ship' : 'Giảm giá đơn');
+                                        ?>
+                                            <div style="background:var(--bg-subtle); border:1px dashed <?= $accent ?>; border-radius:var(--radius-md); padding:14px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                                                <div>
+                                                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                                        <strong style="font-family:monospace; color:<?= $accent ?>; font-size:1.02rem;"><?= $e($cp['code']) ?></strong>
+                                                        <span style="font-size:0.68rem;padding:2px 6px;border-radius:99px;background:rgba(255,255,255,0.06);color:var(--text-secondary);"><?= $e($catLabel) ?></span>
+                                                    </div>
+                                                    <div style="font-size:0.78rem; color:var(--text-secondary); margin-top:4px;"><?= $e($cp['description'] ?: 'Ưu đãi thành viên VAST STUDIO') ?></div>
+                                                    <div style="font-size:0.7rem; color:var(--text-muted); margin-top:4px;">
+                                                        Đơn tối thiểu <?= $e(formatVND($cp['minOrder'])) ?>
+                                                        <?= !empty($cp['expiryDate']) ? ' · HSD: ' . $e(date('d/m/Y', strtotime((string)$cp['expiryDate']))) : '' ?>
+                                                    </div>
+                                                </div>
+                                                <button type="button" class="coupon-pill-btn" onclick="Storefront.copyToClipboard('<?= $e($cp['code']) ?>', 'Đã sao chép mã <?= $e($cp['code']) ?>!')">
+                                                    Sao chép
+                                                </button>
+                                            </div>
+                                        <?php endforeach; ?>
                                     </div>
-                                    <div style="background:var(--bg-subtle); border:1px dashed var(--store-emerald); border-radius:var(--radius-md); padding:14px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                                        <div>
-                                            <strong style="font-family:monospace; color:var(--store-emerald); font-size:1.02rem;">FREESHIP</strong>
-                                            <div style="font-size:0.78rem; color:var(--text-secondary); margin-top:2px;">Hỗ trợ phí giao hàng toàn quốc</div>
+                                <?php endif; ?>
+                            </section>
+
+                            <!-- SECTION 3: KẾT NỐI TÀI KHOẢN (GOOGLE / FACEBOOK / SĐT) -->
+                            <?php
+                            $linkOtpActive = is_array($phoneOtpPending) && ($phoneOtpPending['purpose'] ?? '') === 'link';
+                            $isSyntheticEmail = str_ends_with(strtolower((string)$currentUser['email']), '@member.vaststudio.local');
+                            ?>
+                            <section class="profile-card-base profile-section-card" id="connections-section">
+                                <div class="profile-section-title">
+                                    <span>Kết Nối Tài Khoản &amp; Xác Thực SĐT</span>
+                                    <span style="font-size:.76rem;color:var(--text-muted);font-weight:500;">Đăng nhập 1 chạm hoặc bảo mật SĐT</span>
+                                </div>
+                                <div class="profile-connections-grid">
+                                    <div class="profile-connection-row">
+                                        <div class="profile-connection-info">
+                                            <?= $googleSvg ?>
+                                            <div>
+                                                <div style="font-weight:700;font-size:.88rem;color:var(--text-primary);">Google</div>
+                                                <div style="font-size:.76rem;color:var(--text-secondary);">
+                                                    <?= !empty($currentUser['google_id']) ? 'Đã liên kết tài khoản Google' : 'Chưa liên kết' ?>
+                                                </div>
+                                            </div>
                                         </div>
-                                        <button type="button" class="coupon-pill-btn" onclick="Storefront.copyToClipboard('FREESHIP', 'Đã sao chép mã giảm giá!')">
-                                            Sao chép
-                                        </button>
+                                        <?php if (!empty($currentUser['google_id'])): ?>
+                                            <form method="post" action="auth.php" style="margin:0;">
+                                                <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                                                <input type="hidden" name="action" value="customer_oauth_unlink">
+                                                <input type="hidden" name="provider" value="google">
+                                                <button type="submit" class="btn-order-danger-outline" onclick="return confirm('Gỡ liên kết tài khoản Google?')">Gỡ liên kết</button>
+                                            </form>
+                                        <?php else: ?>
+                                            <a href="auth.php?oauth=google_start&amp;mode=link" class="btn-order-outline" style="text-decoration:none;">Liên kết Google</a>
+                                        <?php endif; ?>
+                                    </div>
+
+                                    <div class="profile-connection-row">
+                                        <div class="profile-connection-info">
+                                            <?= $facebookSvg ?>
+                                            <div>
+                                                <div style="font-weight:700;font-size:.88rem;color:var(--text-primary);">Facebook</div>
+                                                <div style="font-size:.76rem;color:var(--text-secondary);">
+                                                    <?= !empty($currentUser['facebook_id']) ? 'Đã liên kết tài khoản Facebook' : 'Chưa liên kết' ?>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <?php if (!empty($currentUser['facebook_id'])): ?>
+                                            <form method="post" action="auth.php" style="margin:0;">
+                                                <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                                                <input type="hidden" name="action" value="customer_oauth_unlink">
+                                                <input type="hidden" name="provider" value="facebook">
+                                                <button type="submit" class="btn-order-danger-outline" onclick="return confirm('Gỡ liên kết tài khoản Facebook?')">Gỡ liên kết</button>
+                                            </form>
+                                        <?php else: ?>
+                                            <a href="auth.php?oauth=facebook_start&amp;mode=link" class="btn-order-outline" style="text-decoration:none;">Liên kết Facebook</a>
+                                        <?php endif; ?>
+                                    </div>
+
+                                    <div class="profile-connection-row" style="align-items:flex-start;">
+                                        <div class="profile-connection-info">
+                                            <span data-icon="phone" style="color:var(--store-gold);"></span>
+                                            <div>
+                                                <div style="font-weight:700;font-size:.88rem;color:var(--text-primary);">
+                                                    Số điện thoại
+                                                    <?php if (!empty($currentUser['phone_verified'])): ?>
+                                                        <span class="auth-status-badge auth-status-completed" style="font-size:.7rem;padding:2px 8px;margin-left:6px;">Đã xác thực OTP</span>
+                                                    <?php else: ?>
+                                                        <span class="auth-status-badge auth-status-pending" style="font-size:.7rem;padding:2px 8px;margin-left:6px;">Chưa xác thực</span>
+                                                    <?php endif; ?>
+                                                </div>
+                                                <div style="font-size:.76rem;color:var(--text-secondary);">
+                                                    <?= $e($currentUser['phone'] ?: 'Chưa gắn số điện thoại') ?>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div style="min-width:260px;flex:1;max-width:420px;">
+                                            <?php if ($linkOtpActive): ?>
+                                                <form method="post" action="auth.php" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                                                    <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                                                    <input type="hidden" name="action" value="customer_phone_otp_verify">
+                                                    <input type="hidden" name="purpose" value="link">
+                                                    <input type="hidden" name="phone" value="<?= $e($phoneOtpPending['phone']) ?>">
+                                                    <input type="text" name="otp" class="checkout-input" style="width:140px;" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="OTP 6 số..." required>
+                                                    <button type="submit" class="btn-order-confirm">Xác thực OTP</button>
+                                                </form>
+                                                <?php if (!empty($phoneOtpPending['demoOtp'])): ?>
+                                                    <div style="font-size:.75rem;color:var(--store-gold);text-align:right;margin-top:4px;">Mã OTP thử nghiệm: <strong><?= $e($phoneOtpPending['demoOtp']) ?></strong></div>
+                                                <?php endif; ?>
+                                            <?php else: ?>
+                                                <form method="post" action="auth.php" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                                                    <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                                                    <input type="hidden" name="action" value="customer_phone_otp_send">
+                                                    <input type="hidden" name="purpose" value="link">
+                                                    <input type="tel" name="phone" class="checkout-input" style="flex:1;min-width:150px;" value="<?= $e($currentUser['phone']) ?>" placeholder="Nhập SĐT để xác thực OTP..." required>
+                                                    <button type="submit" class="btn-order-outline">Gửi OTP xác thực</button>
+                                                </form>
+                                            <?php endif; ?>
+                                        </div>
                                     </div>
                                 </div>
                             </section>
 
-                            <!-- SECTION 3: CẬP NHẬT THÔNG TIN -->
+                            <!-- SECTION 4: CẬP NHẬT THÔNG TIN -->
                             <section class="profile-card-base profile-section-card">
                                 <div class="profile-section-title">
                                     <span>Cập Nhật Thông Tin Cá Nhân</span>
@@ -886,12 +1095,12 @@ include __DIR__ . '/../partials/header.php';
                                             <input type="text" id="prof-name" name="name" class="checkout-input" value="<?= $e($currentUser['name']) ?>" required minlength="2">
                                         </div>
                                         <div>
-                                            <label class="checkout-label" for="prof-phone">Số điện thoại <span class="required">*</span></label>
-                                            <input type="tel" id="prof-phone" name="phone" class="checkout-input" value="<?= $e($currentUser['phone']) ?>" required>
+                                            <label class="checkout-label" for="prof-phone">Số điện thoại</label>
+                                            <input type="tel" id="prof-phone" name="phone" class="checkout-input" value="<?= $e($currentUser['phone']) ?>" placeholder="0912 345 678">
                                         </div>
                                         <div>
-                                            <label class="checkout-label" for="prof-email">Email đăng nhập</label>
-                                            <input type="email" id="prof-email" class="checkout-input auth-input" value="<?= $e($currentUser['email']) ?>" readonly>
+                                            <label class="checkout-label" for="prof-email">Email <?= $isSyntheticEmail ? '(Bổ sung email thật)' : 'đăng nhập' ?></label>
+                                            <input type="email" id="prof-email" name="email" class="checkout-input auth-input" value="<?= $e($isSyntheticEmail ? '' : $currentUser['email']) ?>" placeholder="<?= $isSyntheticEmail ? 'Nhập email thật của bạn...' : '' ?>" <?= $isSyntheticEmail ? '' : 'readonly' ?>>
                                         </div>
                                         <div>
                                             <label class="checkout-label" for="prof-city">Địa chỉ / Tỉnh thành</label>

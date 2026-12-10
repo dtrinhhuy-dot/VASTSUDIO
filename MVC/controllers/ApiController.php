@@ -39,7 +39,9 @@ class ApiController
                 case 'coupon_validate':
                     $code = (string)($_GET['code'] ?? '');
                     $subtotal = (float)($_GET['subtotal'] ?? 0);
-                    $res = $service->validateCoupon($code, $subtotal);
+                    $shippingFee = (float)($_GET['shippingFee'] ?? 0);
+                    $sessionUserId = isset($_SESSION['customer_user_id']) ? (int)$_SESSION['customer_user_id'] : null;
+                    $res = $service->validateCoupon($code, $subtotal, $shippingFee, $sessionUserId);
                     echo json_encode(['ok' => true] + $res, JSON_UNESCAPED_UNICODE);
                     return;
 
@@ -286,6 +288,7 @@ class ApiController
     private function formatPublicOrder(array $order, SepayService $sepay): array
     {
         $stage = $order['payment_stage'] ?? OrderWorkflow::resolvePaymentStage($order);
+        $latestRet = $order['return_requests'][0] ?? null;
         return [
             'id' => $order['id'],
             'customerName' => $order['customer_name'],
@@ -295,12 +298,15 @@ class ApiController
             'shippingMethod' => $order['shipping_method'],
             'subtotal' => $order['subtotal'],
             'shippingFee' => $order['shipping_fee'],
+            'shippingDiscount' => $order['shipping_discount'] ?? 0,
+            'rawShippingFee' => $order['raw_shipping_fee'] ?? ($order['shipping_fee'] ?? 0),
             'codFee' => $order['cod_fee'] ?? 0,
             'codStatus' => $order['cod_status'] ?? null,
             'codCarrier' => $order['cod_carrier'] ?? null,
             'codTrackingCode' => $order['cod_tracking_code'] ?? null,
             'discount' => $order['discount'],
             'couponCode' => $order['coupon_code'],
+            'voucherType' => $order['voucher_type'] ?? null,
             'total' => $order['total'],
             'paymentMethod' => $order['payment_method'],
             'paymentStatus' => $order['payment_status'],
@@ -323,6 +329,14 @@ class ApiController
             'cancelledAt' => $order['cancelled_at'] ?? null,
             'returnWindow' => OrderWorkflow::resolveReturnWindow($order),
             'hasActiveReturn' => !empty(array_filter($order['return_requests'] ?? [], static fn (array $r): bool => in_array((string)($r['status'] ?? ''), ['pending_review', 'approved', 'awaiting_shipment', 'received', 'processing_exchange'], true))),
+            'latestReturn' => $latestRet ? [
+                'returnCode' => (string)$latestRet['return_code'],
+                'status' => (string)$latestRet['status'],
+                'statusLabel' => OrderWorkflow::returnStatusLabel((string)$latestRet['status']),
+                'reasonText' => (string)($latestRet['reason_text'] ?? ''),
+                'rejectReason' => (string)($latestRet['reject_reason'] ?? ''),
+                'adminNote' => (string)($latestRet['admin_note'] ?? ''),
+            ] : null,
             'sepay' => $sepay->buildQrData($order),
             'paymentProofs' => $this->formatPublicProofs($order['payment_proofs'] ?? []),
             'items' => array_map(static fn (array $i): array => [
